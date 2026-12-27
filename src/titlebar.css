@@ -1,0 +1,24 @@
+.app.desktop{--title-height:38px;padding-top:var(--title-height)}
+.titlebar,.app-menus,.window-controls{display:flex;align-items:center}
+.titlebar{position:fixed;inset:0 0 auto;height:var(--title-height);padding-left:6px;gap:3px;z-index:2500;background:var(--surface);color:var(--hint);border-bottom:1px solid var(--line);user-select:none}
+.titlebar button{display:flex;align-items:center;justify-content:center;height:28px;border:0;border-radius:6px;font:inherit;font-size:13px;background:transparent;color:inherit;cursor:pointer}
+.titlebar button:disabled{opacity:.38;cursor:default}
+.titlebar button:enabled:hover,.app-menus button[aria-expanded=true]{color:var(--fg);background:var(--hover)}
+.titlebar>button{width:29px;padding:0}
+.titlebar>button:first-child{color:var(--fg);border-radius:50%;background:color-mix(in srgb,var(--fg) 6%,transparent)}
+.titlebar svg{width:16px;height:16px;stroke-width:1.7}
+.app-menus{margin-left:4px;gap:1px}
+.app-menus>div{position:relative}
+.app-menus button{padding:0 10px}
+.app-menus>div>button{font-size:14px}
+.app-menus .menu{top:31px;left:0;right:auto;transform-origin:top left;color:var(--fg)}
+.app-menus .menu button{justify-content:flex-start;gap:20px;height:32px;white-space:nowrap}
+.app-menus kbd{border:0;padding:0}
+.window-controls{margin-left:auto;height:100%;color:var(--fg)}
+.app .window-controls button{width:46px;height:100%;border-radius:0;scale:1}
+.window-controls svg{width:13px;height:13px;stroke-width:1.9}
+.window-controls button:last-child svg{width:16px;height:16px}
+.window-controls button:last-child:hover{background:#c42b1c;color:white}
+.desktop .side-hint{margin-top:calc(-1 * var(--title-height))}
+.desktop .sidebar aside{padding-top:10px}
+.desktop .overlay{top:var(--title-height)}

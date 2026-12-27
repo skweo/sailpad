@@ -1,6 +1,7 @@
 *{box-sizing:border-box}
+html,body,#root{width:100%;height:100%;overflow:hidden}
 :root{font-family:Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:#242d29;background:white;--ink:#245e49;--muted:#838b86;--line:#e7ebe7;--hover:#edf0ec}
-.app{display:flex;height:100dvh;min-width:800px;font-size:14px;line-height:1.5}
+.app{display:flex;height:100dvh;min-width:800px;min-height:0;overflow:hidden;font-size:14px;line-height:1.5}
 .app :where(aside,header,section,.empty) button{font:inherit;border:none;background:none;color:inherit;cursor:pointer;display:flex;align-items:center;gap:11px;padding:0 12px;height:38px;border-radius:7px;white-space:nowrap;text-align:left}
 .app :where(aside,header,section,.empty) button:hover{background:var(--hover);translate:0 -1px}
 .app :where(aside,header,section,.empty,.meta) svg{flex:none;width:18px;height:18px;stroke-width:1.7}
@@ -34,27 +35,29 @@ nav{overflow:auto;flex:1}
 .doc svg{width:16px!important;color:#8b958e}
 .app .doc.active,.app .doc.active:hover{background:#e1ede5;color:#20583f;font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}
 .doc.active svg{color:#37745b}
-.app :where(aside,header,section) button span,.crumb>*:not(svg){white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.app :where(aside,header,section) button span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 footer{padding-top:12px;border-top:1px solid #e3e8e3;color:#646c66}
-main{min-width:0;flex:1;display:flex;flex-direction:column}
+main{min-width:0;min-height:0;flex:1;display:flex;flex-direction:column}
 .sidebar-toggle{position:fixed;left:10px;top:10px;z-index:60;width:32px;height:32px;display:flex;align-items:center;justify-content:center;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--hint);cursor:pointer}
 .sidebar-toggle:hover{background:var(--hover);color:var(--fg);translate:0 -1px}
 .sidebar-toggle svg{width:17px;height:17px;stroke-width:1.8}
-header{display:flex;align-items:center;gap:5px;padding:0 26px 0 22px;min-height:62px;border-bottom:1px solid #eff1ed;color:#5c655f;box-shadow:0 1px 0 color-mix(in srgb,var(--line) 22%,transparent)}
-.app header{background:var(--surface)}
-header i{height:17px;border-right:1px solid var(--line);margin:0 9px}
-.crumb,header small,.meta{display:flex;align-items:center;gap:8px}
-.crumb{flex:1;min-width:0;font-size:13px;color:#7c857e}
-.crumb strong{font-weight:500;color:#39433c}
-.crumb svg,header small svg,.meta svg{width:15px!important;height:15px!important}
-header small{gap:5px;margin-right:16px}
+header{display:flex;align-items:center;gap:5px;padding:0 18px 0 16px;flex-wrap:nowrap;border-bottom:1px solid #eff1ed;color:#5c655f;box-shadow:0 1px 0 color-mix(in srgb,var(--line) 22%,transparent)}
+.app header{background:var(--surface);min-height:50px}
+.app.compact:not(.desktop) header{padding-left:50px}
+.app header>.save-status{flex:none;min-width:0;margin-left:auto}
+.app header>.save-status small{margin:0;min-width:92px;justify-content:flex-end}
+.app header>.new-tab{flex:none;width:29px;height:29px;justify-content:center;padding:0}
+.menu-divider{height:1px;background:var(--line);margin:4px 6px}
+header small,.meta{display:flex;align-items:center;gap:8px}
+header small svg,.meta svg{width:15px!important;height:15px!important}
+header small{gap:5px;flex:none;white-space:nowrap;margin-left:auto;margin-right:5px}
 header small svg{color:#368160}
 .star{color:#d9992e;fill:#ffc758}
 .popup{position:relative}
 .menu{position:absolute;min-width:190px;right:0;top:38px;padding:6px;z-index:20}
 .app .menu button{width:100%}
 .app button.error{color:#b04233}
-.scroll{flex:1;overflow:auto;scrollbar-gutter:stable both-edges}
+.scroll{flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable both-edges}
 article{width:min(840px,calc(100% - 146px));margin:38px auto 25vh}
 .landscape{width:100%;height:clamp(116px,12vw,165px);display:block;border-radius:12px;margin-bottom:28px}
 article input.title{width:100%;border:none;background:transparent;outline:none;font-family:inherit;font-size:36px!important;font-weight:700!important;line-height:1.4;padding:0;color:#202b25;letter-spacing:-.8px}
@@ -115,12 +118,9 @@ section p,.empty{color:#78837c;line-height:1.9;padding:6px}
 .empty{text-align:center;margin-top:18vh}
 .empty button{margin:auto}
 .toast{position:fixed;z-index:4000;bottom:32px;left:50%;transform:translateX(-50%);background:#1f372d;color:white;padding:12px 21px;border-radius:10px}
-.desktop{--desktop-header-height:58px}
-.desktop header{min-height:var(--desktop-header-height);padding-left:24px}
-.desktop .sidebar-toggle{top:12px;left:12px}
-.desktop .page-tabs{height:56px}
+.desktop header{min-height:42px;padding-left:12px}
 .desktop .scroll{overscroll-behavior:contain}
 .desktop article{width:min(900px,calc(100% - 128px));margin-top:32px}
 .desktop .menu, .desktop section[role=dialog]{box-shadow:0 16px 50px #14271f24,0 3px 10px #14271f12}
 @media(max-width:1080px){.desktop article{width:calc(100% - 72px)}}
-@media(max-width:1080px){header small{display:none}article{margin-top:24px}.title{font-size:31px}}
+@media(max-width:1080px){article{margin-top:24px}.title{font-size:31px}}

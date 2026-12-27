@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {FileText,Workflow,Table2,Plus,X,CornerDownLeft,Link2,ListTree,ArrowUpLeft} from 'lucide-react'
+import {FileText,Workflow,Table2,X,CornerDownLeft,Link2,ListTree,ArrowUpLeft} from 'lucide-react'
 import type {BlockNoteEditor} from '@blocknote/core'
 import type {Note} from './storage'
 import {passages,search,type Page,type Anchor} from './knowledge'
@@ -11,22 +11,50 @@ export type Go=(n:Note,at?:Anchor)=>void
 export type Jump=Anchor & {id:string}
 const icon=(n:Note)=>n.base?<Table2/>:n.board?<Workflow/>:<FileText/>
 
-export function Tabs({tabs,id,go,close,add,reorder,onContextMenu}:{tabs:Note[],id?:string,go:Go,close:(n:Note)=>void,add:()=>void,reorder:(from:string,to:string)=>void,onContextMenu?:(note:Note,x:number,y:number)=>void}){
+type TabProps={
+  tabs:Note[],id?:string,go:Go,close:(n:Note)=>void,reorder:(from:string,to:string)=>void,
+  editing?:string,edit:(id?:string)=>void,rename:(title:string)=>void,
+  onContextMenu?:(note:Note,x:number,y:number)=>void
+}
+export function Tabs({tabs,id,go,close,editing,edit,rename,reorder,onContextMenu}:TabProps){
   const strip=useRef<HTMLDivElement>(null)
   const [dragging,setDragging]=useState<string>()
-  useLayoutEffect(()=>{strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})},[id])
-  return <div className="page-tabs" role="tablist" aria-label="打开的页面" ref={strip}>
-    {tabs.map(n=><div key={n.id} draggable className={(n.id===id?'active ':'')+(dragging===n.id?'dragging':'')}
+  useLayoutEffect(()=>{
+    const el=strip.current!
+    const reveal=()=>{
+      const tab=el.querySelector<HTMLElement>('.active')
+      if(!tab)return
+      // Use layout bounds, unaffected by the tab's entrance animation.
+      const left=tab.offsetLeft
+      const right=left+tab.offsetWidth
+      if(left<el.scrollLeft)el.scrollLeft=left
+      else if(right>el.scrollLeft+el.clientWidth)el.scrollLeft=right-el.clientWidth
+    }
+    reveal()
+    const observer=new ResizeObserver(reveal)
+    observer.observe(el)
+    return ()=>observer.disconnect()
+  },[id,tabs.findIndex(n=>n.id===id)])
+  return <div className="page-tabs" role="tablist" aria-label="打开的页面" ref={strip}
+    onWheel={e=>{if(!e.ctrlKey&&!e.shiftKey&&Math.abs(e.deltaY)>Math.abs(e.deltaX))e.currentTarget.scrollLeft+=e.deltaY}}>
+    {tabs.map(n=><div key={n.id} draggable={editing!==n.id} className={(n.id===id?'active ':'')+(dragging===n.id?'dragging':'')}
       onContextMenu={e=>{e.preventDefault();onContextMenu?.(n,e.clientX,e.clientY)}}
       onDragStart={e=>{setDragging(n.id);e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',n.id)}}
       onDragEnd={()=>setDragging(undefined)}
       onDragOver={e=>{e.preventDefault();e.dataTransfer.dropEffect='move'}}
       onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');setDragging(undefined);if(from&&from!==n.id)reorder(from,n.id)}}
       onAuxClick={e=>{if(e.button===1)close(n)}}>
-      <button role="tab" aria-selected={n.id===id} title={n.folder+' / '+titleOf(n)} onClick={()=>go(n)}>{icon(n)}<span>{titleOf(n)}</span></button>
+      {editing===n.id&&id===n.id?<input autoFocus aria-label={n.board?'画布标题':n.base?'Base 标题':'页面标题'}
+        defaultValue={n.title} placeholder={titleOf(n)} onFocus={e=>e.currentTarget.select()}
+        onBlur={e=>{if(e.currentTarget.value!==n.title)rename(e.currentTarget.value);edit()}}
+        onKeyDown={e=>{
+          if(e.nativeEvent.isComposing)return
+          if(e.key==='Escape')e.currentTarget.value=n.title
+          if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();e.currentTarget.blur()}
+        }}/>:<button role="tab" aria-selected={n.id===id} title={n.folder+' / '+titleOf(n)}
+          onClick={()=>go(n)} onDoubleClick={()=>edit(n.id)}>{icon(n)}<span>{titleOf(n)}</span></button>}
       <button title={'关闭标签「'+titleOf(n)+'」'} onClick={()=>close(n)}><X/></button>
     </div>)}
-    <button title="在新标签页写笔记" onClick={add}><Plus/></button>
   </div>
 }
 

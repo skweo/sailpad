@@ -22,7 +22,7 @@ import {SelectionToolbar} from './editor/Tools'
 import { zh } from '@blocknote/core/locales'
 import type { BlockNoteEditor } from '@blocknote/core'
 import '@blocknote/mantine/style.css'
-import { ArrowLeft, ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Clock3, Database, Download, Ellipsis, FileText, FolderClosed, FolderInput, Image as Picture, PanelLeft, Plus, Redo2, Search, Star, Trash2, Undo2, Upload, X } from 'lucide-react'
+import { ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Clock3, Database, Download, Ellipsis, FileText, FolderClosed, FolderInput, Image as Picture, PanelLeft, Plus, Redo2, Search, Star, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { createNote, download, loadNotes, parseBackup, readNote, save, saveBatch, type Note } from './storage'
 import { Landscape } from './Landscape'
 import './style.css'
@@ -34,6 +34,8 @@ import './preferences.css'
 import {SidebarResize} from './SidebarResize'
 import './base/views.css'
 import {local,mcp} from './local'
+import {TitleBar} from './TitleBar'
+import {getCurrentWindow} from '@tauri-apps/api/window'
 
 const rootHost=window as Window & {__noteOneRoot?:Root}
 const root=rootHost.__noteOneRoot??createRoot(document.getElementById('root')!)
@@ -46,7 +48,7 @@ if(import.meta.hot){
 }
 type Theme='light'|'dark'
 const time=(n:Note)=>new Date(n.updated).toLocaleString('zh-CN',{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'})
-type Modal='设置'|'搜索笔记'|'我的收藏'|'回收站'|'新建项目'|'移动到项目'|'项目设置'|'备份与导入'|'本地文件夹'|null
+type Modal='设置'|'快捷键'|'搜索笔记'|'我的收藏'|'回收站'|'新建项目'|'移动到项目'|'项目设置'|'备份与导入'|'本地文件夹'|null
 type SidebarOrder={folders:string[],notes:Record<string,string[]>,pinnedFolders:string[],archivedFolders:string[],projectPaths:Record<string,string>}
 type ContextMenuState=
   | {kind:'project',folder:string,x:number,y:number}
@@ -160,7 +162,7 @@ function App({initial}:{initial:Note[]}){
   const desktop=typeof window!=='undefined'&&'__TAURI_INTERNALS__' in window
   useEffect(()=>{
     if(typeof window==='undefined'||!('__TAURI_INTERNALS__' in window))return
-    void import('@tauri-apps/api/window').then(({getCurrentWindow})=>getCurrentWindow().setTheme(theme).catch(()=>{}))
+    void getCurrentWindow().setTheme(theme).catch(()=>{})
   },[theme])
   const [notes,setNotes]=useState(initial)
   const live=useRef(initial)
@@ -184,6 +186,19 @@ function App({initial}:{initial:Note[]}){
     return [...new Set([...(Array.isArray(ids)?ids:[]),id].filter((key):key is string=>active.some(n=>n.id===key)))]
   })
   const tabs=tabIds.flatMap(key=>active.find(n=>n.id===key)??[])
+  const [editingTab,setEditingTab]=useState<string>()
+  const [history,setHistory]=useState<{back:string[],forward:string[]}>({back:[],forward:[]})
+  function navigate(direction:'back'|'forward'){
+    const opposite=direction==='back'?'forward':'back'
+    const stack=history[direction]
+    const index=stack.findIndex(key=>key!==id&&active.some(n=>n.id===key))
+    const target=index<0?undefined:active.find(n=>n.id===stack[index])
+    if(!target)return undefined
+    return ()=>{
+      setHistory({...history,[direction]:stack.slice(index+1),[opposite]:id?[id,...history[opposite]]:history[opposite]})
+      select(target,true)
+    }
+  }
   useEffect(()=>{
     sessionStorage.setItem('openPages',JSON.stringify(tabIds))
     if(id)sessionStorage.setItem('activePage',id)
@@ -199,7 +214,7 @@ function App({initial}:{initial:Note[]}){
       const next=old.slice(),fromIndex=next.indexOf(from),toIndex=next.indexOf(to)
       if(fromIndex<0||toIndex<0||fromIndex===toIndex)return old
       next.splice(fromIndex,1)
-      next.splice(fromIndex<toIndex?toIndex-1:toIndex,0,from)
+      next.splice(toIndex,0,from)
       return next
     })
   }
@@ -535,7 +550,9 @@ function App({initial}:{initial:Note[]}){
     setModal(which)
     setMenu(false)
   }
-  function select(n?:Note){
+  function select(n?:Note,fromHistory=false){
+    if(desktop&&!fromHistory&&id&&id!==n?.id)setHistory(old=>({back:[id,...old.back].slice(0,100),forward:[]}))
+    setEditingTab(undefined)
     if(stale&&id&&n?.id!==id){setStale(false);void sync(id)}
     setJump(undefined)
     setId(n?.id)
@@ -593,6 +610,7 @@ function App({initial}:{initial:Note[]}){
     selectProject(folder)
     select(n)
     newId.current=n.id
+    if(board||base)setEditingTab(n.id)
   }
   function togglePin(noteId:string){
     const note=live.current.find(n=>n.id===noteId&&!n.trash)
@@ -688,12 +706,39 @@ function App({initial}:{initial:Note[]}){
   const results=modal==='回收站'?notes.filter(n=>n.trash):modal==='我的收藏'?active.filter(n=>n.favorite):
     []
   const folderDialog=modal==='移动到项目'||modal==='新建项目'
+  const toggleSidebar=()=>setHidden(old=>!old)
+  const toggleTheme=()=>settings.update('theme',theme==='light'?2:1)
+  const toggleOutline=()=>{localStorage.setItem('outline',outline?'closed':'open');setOutline(!outline)}
+  const undo=()=>(current?.board?boardActions:api).current?.undo()
+  const redo=()=>(current?.board?boardActions:api).current?.redo()
+  const themeLabel=theme==='dark'?'切换到亮色主题':'切换到暗色主题'
+  const outlineLabel=outline?'隐藏目录与反向链接':'显示目录与反向链接'
   return <div className={'app '+theme+' '+settings.classes+(desktop?' desktop':'')+(current?.board?' drawing':'')+(hidden?' compact':'')}>
-    <button className="sidebar-toggle" title={hidden?'展开侧栏':'收起侧栏'} aria-label={hidden?'展开侧栏':'收起侧栏'} aria-expanded={!hidden} onClick={()=>setHidden(!hidden)}>
-      {hidden?<PanelLeft/>:<ArrowLeft/>}
-    </button>
+    {desktop?<TitleBar hidden={hidden} modalOpen={!!modal} toggleSidebar={toggleSidebar} back={navigate('back')} forward={navigate('forward')} onError={notify}
+      menus={{
+        文件:[
+          {label:'新建页面',shortcut:'Ctrl Alt N',run:()=>add()},
+          {label:'新建画布',run:()=>add(undefined,true)},
+          {label:'新建 Base',run:()=>add(undefined,false,true)},
+          {label:'新建项目',run:()=>show('新建项目')},
+          {label:'备份与导入',run:()=>show('备份与导入')},
+          {label:'设置',shortcut:'Ctrl ,',run:()=>show('设置')}
+        ],
+        编辑:[
+          {label:'撤销',run:undo,disabled:!current||!!current.base},
+          {label:'重做',run:redo,disabled:!current||!!current.base}
+        ],
+        视图:[
+          {label:hidden?'展开侧栏':'收起侧栏',shortcut:'Ctrl \\',run:toggleSidebar},
+          {label:outlineLabel,run:toggleOutline,disabled:!current},
+          {label:themeLabel,run:toggleTheme}
+        ],
+        帮助:[{label:'快捷键',run:()=>show('快捷键')}]
+      }}/>:<button className="sidebar-toggle" title={hidden?'展开侧栏':'收起侧栏'} aria-label={hidden?'展开侧栏':'收起侧栏'} aria-expanded={!hidden} onClick={toggleSidebar}>
+      <PanelLeft/>
+    </button>}
     <div className="sidebar" inert={hidden}><aside>
-      <div className="brand" aria-hidden="true" />
+      {!desktop&&<div className="brand" aria-hidden="true" />}
       <button className="new" onClick={()=>add()}><Plus/>新建页面<kbd>Ctrl Alt N</kbd></button>
       <button onClick={()=>add(undefined,true)}><Workflow/>新建画布</button>
       <button onClick={()=>add(undefined,false,true)}><Table2/>新建 Base</button>
@@ -751,39 +796,40 @@ function App({initial}:{initial:Note[]}){
     {!hidden&&<SidebarResize collapse={()=>setHidden(true)}/>}
     <main>
       <header>
-        <i/><div className="crumb">{current&&<><span>{current.folder}</span><ChevronRight/>{current.board||current.base?
-          <input key={id} className="boardTitle" aria-label={current.base?'Base 标题':'画布标题'} placeholder={current.base?'未命名 Base':'未命名画布'} autoFocus={newId.current===id} value={current.title} onChange={e=>patch({title:e.target.value})} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)e.currentTarget.blur()}}/>:<strong>{titleOf(current)}</strong>}</>}</div>
-        {failed?<button className="error" onClick={()=>show('备份与导入')}>保存失败，请导出备份</button>:current&&<small>{saving?'保存中…':<><Check/>已保存到本机</>}</small>}
-        <button title={theme==='dark'?'切换到亮色':'切换到暗色'} onClick={()=>{
-          const next=theme==='light'?'dark':'light'
-          settings.update('theme',next==='dark'?2:1)
-        }}>{theme==='dark'?<Sun/>:<Moon/>}</button>
-        {current&&<>
-          {!current.base&&<><button title={current.board?'撤销画布操作':'撤销正文编辑 (Ctrl Z)'} onClick={()=>(current.board?boardActions:api).current?.undo()}><Undo2/></button>
-          <button title={current.board?'重做画布操作':'重做正文编辑 (Ctrl Y)'} onClick={()=>(current.board?boardActions:api).current?.redo()}><Redo2/></button></>}
-          <button title="目录与反向链接" aria-pressed={outline} onClick={()=>{localStorage.setItem('outline',outline?'closed':'open');setOutline(!outline)}}><ListTree/></button>
-          <i/><button title={current.favorite?'取消收藏':'收藏'} onClick={()=>patch({favorite:!current.favorite})}>
-            <Star className={current.favorite?'star':''}/></button>
-          <div className="popup" ref={popup}>
-            <button title="更多操作" onClick={()=>setMenu(!menu)}><Ellipsis/></button>
-            {menu&&<div className="menu">
-              {!current.board&&!current.base&&<button onClick={()=>{patch({cover:!current.cover});setMenu(false)}}><Picture/>{current.cover?'移除封面':'添加山水封面'}</button>}
-              <button onClick={()=>show('移动到项目')}><FolderInput/>移动到项目</button>
-              {current.base?<button onClick={()=>show('备份与导入')}><Download/>备份全部数据</button>:current.board?<button onClick={()=>{
+        <Tabs tabs={tabs} id={id} close={closeTab} go={go} reorder={reorderTabs}
+          editing={editingTab} edit={setEditingTab} rename={title=>patch({title})}
+          onContextMenu={(note,x,y)=>setContextMenu({kind:'tab',noteId:note.id,x,y})}/>
+        <button className="new-tab" title="在新标签页写笔记" onClick={()=>add()}><Plus/></button>
+        <div className="save-status">
+          {failed?<button className="error" onClick={()=>show('备份与导入')}>保存失败，请导出备份</button>:current&&<small>{saving?'保存中…':<><Check/>已保存到本机</>}</small>}
+        </div>
+        {(!desktop||current)&&<div className="popup" ref={popup}>
+          <button title="更多操作" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Ellipsis/></button>
+          {menu&&<div className="menu" role="menu">
+            {!desktop&&<button role="menuitem" onClick={()=>{toggleTheme();setMenu(false)}}>{theme==='dark'?<Sun/>:<Moon/>}{themeLabel}</button>}
+            {current&&<>
+              {!desktop&&!current.base&&<>
+                <button role="menuitem" onClick={()=>{undo();setMenu(false)}}><Undo2/>{current.board?'撤销画布操作':'撤销正文编辑'}</button>
+                <button role="menuitem" onClick={()=>{redo();setMenu(false)}}><Redo2/>{current.board?'重做画布操作':'重做正文编辑'}</button>
+              </>}
+              {!desktop&&<button role="menuitem" onClick={()=>{toggleOutline();setMenu(false)}}><ListTree/>{outlineLabel}</button>}
+              <button role="menuitem" onClick={()=>{patch({favorite:!current.favorite});setMenu(false)}}><Star className={current.favorite?'star':''}/>{current.favorite?'取消收藏':'收藏页面'}</button>
+              <div className="menu-divider"/>
+              {!current.board&&!current.base&&<button role="menuitem" onClick={()=>{patch({cover:!current.cover});setMenu(false)}}><Picture/>{current.cover?'移除封面':'添加山水封面'}</button>}
+              <button role="menuitem" onClick={()=>{show('移动到项目');setMenu(false)}}><FolderInput/>移动到项目</button>
+              {current.base?<button role="menuitem" onClick={()=>{show('备份与导入');setMenu(false)}}><Download/>备份全部数据</button>:current.board?<button role="menuitem" onClick={()=>{
                 const links=new Set(current.board?.nodes.map(n=>n.data.noteId))
                 download(titleOf(current)+'.json',JSON.stringify({format:'note-one/1',notes:[current,...active.filter(n=>links.has(n.id))]}))
                 setMenu(false)
-              }}><Download/>导出画布与引用笔记</button>:<button onClick={()=>{
+              }}><Download/>导出画布与引用笔记</button>:<button role="menuitem" onClick={()=>{
                 download(titleOf(current)+'.md','# '+titleOf(current)+'\n\n'+api.current?.blocksToMarkdownLossy())
                 setMenu(false)
               }}><Download/>导出 Markdown</button>}
-              <button className="error" onClick={()=>trash(current.id)}><Trash2/>移入回收站</button>
-            </div>}
-          </div>
-        </>}
+              <button role="menuitem" className="error" onClick={()=>{trash(current.id);setMenu(false)}}><Trash2/>移入回收站</button>
+            </>}
+          </div>}
+        </div>}
       </header>
-      <Tabs tabs={tabs} id={id} close={closeTab} go={go} add={()=>add()} reorder={reorderTabs}
-        onContextMenu={(note,x,y)=>setContextMenu({kind:'tab',noteId:note.id,x,y})}/>
       {stale&&id&&<button className="sync-notice" disabled={saving||failed} onClick={()=>void sync(id,true)}>此页在其他窗口有更新，点击载入最新内容</button>}
       <div className="document-frame">
       <div className="scroll" ref={scroller} key={id+'-'+revision}>
@@ -799,7 +845,7 @@ function App({initial}:{initial:Note[]}){
       {outline&&current&&<Outline pages={pages} note={current} go={go} close={()=>{localStorage.setItem('outline','closed');setOutline(false)}}/>}
       </div>
     </main>
-    {modal==='设置'||modal==='本地文件夹'||modal==='备份与导入'?
+    {modal==='设置'||modal==='快捷键'||modal==='本地文件夹'||modal==='备份与导入'?
       <PreferencesDialog initial={modal} settings={settings} close={()=>show(null)}
         folders={<Folders notes={notes}/>} transfer={<>
           <p>笔记存放在当前浏览器。清理网站数据或更换电脑前，请先导出备份。备份包含全部笔记和回收站内容。</p>
@@ -899,6 +945,7 @@ function App({initial}:{initial:Note[]}){
       return <div className="context-menu context-menu-tab" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-250))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
         <div className="context-menu-head"><div className="context-menu-heading"><span className="context-menu-icon"><FileText/></span><span><strong>{titleOf(note)}</strong><small>标签页</small></span></div><button className="context-menu-close" aria-label="关闭菜单" onClick={close}><X/></button></div>
         <button onClick={()=>{select(note);close()}}><ExternalLink/><span>切换到此标签</span></button>
+        <button onClick={()=>{select(note);setEditingTab(note.id);close()}}><Pencil/><span>重命名</span></button>
         <button onClick={()=>{closeTab(note);close()}}><X/><span>关闭标签</span></button>
         <button disabled={tabs.length<2} onClick={()=>{setTabs([note.id]);if(id!==note.id)select(note);close()}}><Copy/><span>仅保留此标签</span></button>
         <button disabled={index===tabs.length-1} onClick={()=>{setTabs(old=>old.slice(0,index+1));if(id&&tabs.findIndex(item=>item.id===id)>index)select(note);close()}}><FolderInput/><span>关闭右侧标签</span></button>

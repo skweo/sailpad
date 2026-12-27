@@ -39,14 +39,15 @@ export function InsertMenu({expand}:{expand:(id:string)=>void}){
     // BlockNote hides `key` from the React helper type, but keeps it on the runtime item.
     const choices=getDefaultReactSlashMenuItems(editor) as Array<ReturnType<typeof getDefaultReactSlashMenuItems>[number]&{key:string}>
     const commonKeys=['paragraph','heading','bullet_list']
-    const common=commonKeys.flatMap(key=>choices.filter(item=>item.key===key))
+    const common=commonKeys.flatMap(key=>choices.filter(item=>item.key===key)
+      .map(item=>({...item,group:'常用',subtext:'',size:'small' as const})))
     const remaining=choices.filter(item=>!commonKeys.includes(item.key))
     const divider=remaining.findIndex(item=>item.title==='分割线')
-    const insert=divider<0?[]:remaining.splice(divider,1).map(item=>({...item,group:'插入'}))
+    const insert=divider<0?[]:remaining.splice(divider,1).map(item=>({...item,group:'插入',subtext:'',size:'small' as const}))
     return filterSuggestionItems([
       ...common,
       ...insert,
-      ...remaining
+      ...remaining.map(item=>({...item,subtext:'',size:'small' as const}))
     ],query)
   },[editor])
 
