@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {FormattingToolbar, getFormattingToolbarItems, useBlockNoteEditor, useComponentsContext, useEditorState} from '@blocknote/react'
+import {FormattingToolbar, getFormattingToolbarItems, useBlockNoteEditor, useComponentsContext, useEditorState, usePortalElement} from '@blocknote/react'
 import {TextSelection} from '@tiptap/pm/state'
 import {insertMath} from '../math/insert'
 import type {EditorState} from '@tiptap/pm/state'
@@ -54,6 +54,7 @@ const colorLabels:Record<(typeof colors)[number],string>={default:'自动',gray:
 function ColorPalette(){
   const editor=useBlockNoteEditor()
   const Components=useComponentsContext()!
+  const portalElement=usePortalElement()
   const [open,setOpen]=useState(false)
   const active=useEditorState({editor,selector:({editor})=>({
     text:editor.getActiveStyles().textColor||'default',
@@ -65,7 +66,7 @@ function ColorPalette(){
     else editor.addStyles({[key]:color})
     editor.focus()
   }
-  return <Components.Generic.Menu.Root portalElement={editor.domElement??null} onOpenChange={setOpen}>
+  return <Components.Generic.Menu.Root portalElement={portalElement} onOpenChange={setOpen}>
     <Components.Generic.Menu.Trigger>
       <Components.FormattingToolbar.Button className="bn-toolbar-button" label="颜色" mainTooltip="颜色"
         icon={<Palette size={18}/>} isSelected={open}/>

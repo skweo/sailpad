@@ -1,8 +1,8 @@
 import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
-import {Tabs,Outline,SearchDialog,pageOf,useJump,type Jump,type Go} from './Navigation'
+import {Tabs,Outline,SearchDialog,TabPicker,pageOf,useJump,type Jump,type Go} from './Navigation'
 import {Wiki} from './editor/Wiki'
 import {passages,wikiLinkBlock,type Page} from './knowledge'
-import { ListTree,Workflow,Table2,Sun,Moon,FolderSymlink,Settings,Pin,PinOff,FolderCog,FolderOpen,Archive,FolderMinus, Pencil, Copy, ExternalLink } from 'lucide-react'
+import { ListTree,Workflow,Table2,Sun,Moon,Settings,Pin,PinOff,FolderCog,FolderOpen,Archive,FolderMinus, Pencil, Copy, ExternalLink } from 'lucide-react'
 import {PreferencesDialog,usePreferences} from './Preferences'
 import {ImportCSV} from './ImportCSV'
 import {Base} from './base/Base'
@@ -22,7 +22,7 @@ import {SelectionToolbar} from './editor/Tools'
 import { zh } from '@blocknote/core/locales'
 import type { BlockNoteEditor } from '@blocknote/core'
 import '@blocknote/mantine/style.css'
-import { ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Clock3, Database, Download, Ellipsis, FileText, FolderClosed, FolderInput, Image as Picture, PanelLeft, Plus, Redo2, Search, Star, Trash2, Undo2, Upload, X } from 'lucide-react'
+import { ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Clock3, Download, Ellipsis, FileText, FolderClosed, FolderInput, Image as Picture, PanelLeft, Plus, Redo2, Search, Star, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { createNote, download, loadNotes, parseBackup, readNote, save, saveBatch, type Note } from './storage'
 import { Landscape } from './Landscape'
 import './style.css'
@@ -174,12 +174,6 @@ function App({initial}:{initial:Note[]}){
   const [jump,setJump]=useState<Jump>()
   const scroller=useRef<HTMLDivElement>(null)
   const scrollPositions=useRef(new Map<string,number>())
-  useLayoutEffect(()=>{
-    const el=scroller.current
-    if(!id||!el)return
-    el.scrollTop=scrollPositions.current.get(id)??0
-    return ()=>{scrollPositions.current.set(id,el.scrollTop)}
-  },[id])
   const [tabIds,setTabs]=useState<string[]>(()=>{
     let ids:string[]=[]
     try{ids=JSON.parse(sessionStorage.getItem('openPages')||'[]')}catch{}
@@ -383,6 +377,8 @@ function App({initial}:{initial:Note[]}){
   const [hidden,setHidden]=useState(false)
   const [menu,setMenu]=useState(false)
   const [modal,setModal]=useState<Modal>(null)
+  const [tabPickerOpen,setTabPickerOpen]=useState(false)
+  const [tabPickerFolder,setTabPickerFolder]=useState('')
   const [query,setQuery]=useState('')
   const [msg,setMsg]=useState('')
   const [saving,setSaving]=useState(false)
@@ -391,6 +387,16 @@ function App({initial}:{initial:Note[]}){
   const channel=useRef<BroadcastChannel|null>(null)
   const [stale,setStale]=useState(false)
   const [revision,refresh]=useState(0)
+  useLayoutEffect(()=>{
+    const el=scroller.current
+    if(!el||!id)return
+    const position=scrollPositions.current.get(id)??0
+    el.scrollTop=position
+    const frame=requestAnimationFrame(()=>{
+      if(scroller.current===el)el.scrollTop=position
+    })
+    return ()=>cancelAnimationFrame(frame)
+  },[id,revision])
   const unsaved=useRef(new Map<string,Note|undefined>())
   const pending=useRef(0)
   const backupTimer=useRef<number|undefined>(undefined)
@@ -551,6 +557,7 @@ function App({initial}:{initial:Note[]}){
     setMenu(false)
   }
   function select(n?:Note,fromHistory=false){
+    if(id&&scroller.current)scrollPositions.current.set(id,scroller.current.scrollTop)
     if(desktop&&!fromHistory&&id&&id!==n?.id)setHistory(old=>({back:[id,...old.back].slice(0,100),forward:[]}))
     setEditingTab(undefined)
     if(stale&&id&&n?.id!==id){setStale(false);void sync(id)}
@@ -788,9 +795,6 @@ function App({initial}:{initial:Note[]}){
       })}</nav>
       <footer>
         <button onClick={()=>show('设置')}><Settings/>设置<kbd>Ctrl ,</kbd></button>
-        <button onClick={()=>show('本地文件夹')}><FolderSymlink/>本地文件夹</button>
-        <button onClick={()=>show('回收站')}><Trash2/>回收站</button>
-        <button onClick={()=>show('备份与导入')}><Database/>备份与导入</button>
       </footer>
     </aside></div>
     {!hidden&&<SidebarResize collapse={()=>setHidden(true)}/>}
@@ -799,7 +803,7 @@ function App({initial}:{initial:Note[]}){
         <Tabs tabs={tabs} id={id} close={closeTab} go={go} reorder={reorderTabs}
           editing={editingTab} edit={setEditingTab} rename={title=>patch({title})}
           onContextMenu={(note,x,y)=>setContextMenu({kind:'tab',noteId:note.id,x,y})}/>
-        <button className="new-tab" title="在新标签页写笔记" onClick={()=>add()}><Plus/></button>
+        <button className="new-tab" title="打开或新建页面" onClick={()=>{setTabPickerFolder(current?.folder||selectedFolder||folders[0]||'我的项目');setTabPickerOpen(true)}}><Plus/></button>
         <div className="save-status">
           {failed?<button className="error" onClick={()=>show('备份与导入')}>保存失败，请导出备份</button>:current&&<small>{saving?'保存中…':<><Check/>已保存到本机</>}</small>}
         </div>
@@ -832,7 +836,7 @@ function App({initial}:{initial:Note[]}){
       </header>
       {stale&&id&&<button className="sync-notice" disabled={saving||failed} onClick={()=>void sync(id,true)}>此页在其他窗口有更新，点击载入最新内容</button>}
       <div className="document-frame">
-      <div className="scroll" ref={scroller} key={id+'-'+revision}>
+      <div className="scroll" ref={scroller} key={id+'-'+revision} onScroll={event=>{if(id)scrollPositions.current.set(id,event.currentTarget.scrollTop)}}>
         {current?.base?<Base owner={current} config={current.base} notes={active} save={base=>patch({base})} update={storeNote} open={select} create={add}/>:current?.board?<Suspense fallback={<div className="empty">正在打开画布…</div>}>
           <Canvas jump={jump} theme={theme} initial={current.board} save={board=>patch({board})} actions={boardActions} notes={active.filter(n=>!n.board&&!n.base)} open={select}/>
         </Suspense>:current?<Sheet pages={pages} go={go} jump={jump} create={title=>{
@@ -845,9 +849,24 @@ function App({initial}:{initial:Note[]}){
       {outline&&current&&<Outline pages={pages} note={current} go={go} close={()=>{localStorage.setItem('outline','closed');setOutline(false)}}/>}
       </div>
     </main>
-    {modal==='设置'||modal==='快捷键'||modal==='本地文件夹'||modal==='备份与导入'?
+    {tabPickerOpen&&<TabPicker pages={pages} folders={folders} folder={tabPickerFolder||current?.folder||selectedFolder||folders[0]||'我的项目'}
+      go={(note,anchor)=>{go(note,anchor);setTabPickerOpen(false)}}
+      changeFolder={setTabPickerFolder}
+      create={kind=>{
+        const folder=tabPickerFolder||current?.folder||selectedFolder||folders[0]||'我的项目'
+        setTabPickerOpen(false)
+        if(kind==='page')add(folder)
+        else if(kind==='board')add(folder,true)
+        else add(folder,false,true)
+      }} close={()=>setTabPickerOpen(false)}/>}
+    {modal==='设置'||modal==='快捷键'||modal==='本地文件夹'||modal==='备份与导入'||modal==='回收站'?
       <PreferencesDialog initial={modal} settings={settings} close={()=>show(null)}
-        folders={<Folders notes={notes}/>} transfer={<>
+        folders={<Folders notes={notes}/>} trash={<>
+          {notes.filter(note=>note.trash).map(note=><button className="settings-trash-item" key={note.id} onClick={()=>{storeNote({...note,trash:false});select(note)}}>
+            {note.base?<Table2/>:note.board?<Workflow/>:<FileText/>}<span>{titleOf(note)}</span><small>{note.folder}</small><ArchiveRestore/>恢复
+          </button>)}
+          {!notes.some(note=>note.trash)&&<p>回收站是空的</p>}
+        </>} transfer={<>
           <p>笔记存放在当前浏览器。清理网站数据或更换电脑前，请先导出备份。备份包含全部笔记和回收站内容。</p>
           <button className="new" onClick={()=>{download('Sailpad-'+Date.now()+'.json',JSON.stringify({format:'note-one/1',notes:live.current}));show(null)}}><Download/>导出全部笔记 (.json)</button>
           <button onClick={()=>file.current?.click()}><Upload/>导入备份为副本</button>
@@ -893,7 +912,7 @@ function App({initial}:{initial:Note[]}){
             if(n.trash)storeNote({...n,trash:false})
             select(n)
           }}>{n.base?<Table2/>:n.board?<Workflow/>:<FileText/>}<span>{titleOf(n)}</span><small>{n.folder}</small>{n.trash&&<><ArchiveRestore/>恢复</>}</button>)}
-          {!results.length&&!folderDialog&&<p>{modal==='回收站'?'回收站是空的':'点击笔记右上角的星标即可收藏'}</p>}
+          {!results.length&&!folderDialog&&<p>点击笔记右上角的星标即可收藏</p>}
       </section>
     </div>}
     {contextMenu?.kind==='project'&&(()=>{

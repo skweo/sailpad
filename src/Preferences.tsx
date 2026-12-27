@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
-import {SlidersHorizontal,FolderOpen,Database,Keyboard,Search,X,PanelLeft} from 'lucide-react'
+import {SlidersHorizontal,FolderOpen,Database,Keyboard,Search,X,PanelLeft,Trash2} from 'lucide-react'
 
 const options={
   theme:['跟随系统','浅色','深色'],
@@ -41,10 +41,11 @@ const pages=[
   {title:'侧边栏',icon:PanelLeft,description:'设置笔记列表的显示方式',keywords:'紧凑 间距 列表 密度'},
   {title:'本地文件夹',icon:FolderOpen,description:'在系统文件管理器中打开常用目录',keywords:'路径 固定 本地 磁盘'},
   {title:'备份与导入',icon:Database,description:'保存笔记副本，或从文件中导入内容',keywords:'导出 JSON CSV 表格 恢复'},
+  {title:'回收站',icon:Trash2,description:'查看并恢复移入回收站的页面',keywords:'删除 恢复 已删除'},
   {title:'快捷键',icon:Keyboard,description:'写作和导航时可以使用这些快捷键',keywords:'键盘 搜索 新建 撤销'}
 ]
-type Props={initial:string,close:()=>void,settings:ReturnType<typeof usePreferences>,folders:ReactNode,transfer:ReactNode}
-export function PreferencesDialog({initial,settings,close,folders,transfer}:Props){
+type Props={initial:string,close:()=>void,settings:ReturnType<typeof usePreferences>,folders:ReactNode,trash:ReactNode,transfer:ReactNode}
+export function PreferencesDialog({initial,settings,close,folders,trash,transfer}:Props){
   const {prefs,update}=settings
   const [selected,select]=useState(initial==='设置'?'偏好':initial)
   const [search,setSearch]=useState('')
@@ -70,7 +71,7 @@ export function PreferencesDialog({initial,settings,close,folders,transfer}:Prop
       <div className="pref-product"><img src="/mark.svg" width="26" height="26" alt=""/>Sailpad</div>
       <label><Search size={17}/><input autoFocus type="search" placeholder="搜索设置" aria-label="搜索设置" value={search} onChange={e=>setSearch(e.target.value)}/></label>
       {results.map(({title,icon:Icon},i)=><div key={title}>
-        {(!search&&[0,2,4].includes(i))&&<small>{i===0?'个人设置':i===2?'工作空间':'帮助'}</small>}
+        {(!search&&[0,2,5].includes(i))&&<small>{i===0?'个人设置':i===2?'工作空间':'帮助'}</small>}
         <button aria-current={page?.title===title?'page':undefined} onClick={()=>select(title)}><Icon/>{title}</button>
       </div>)}
     </div>
@@ -90,6 +91,7 @@ export function PreferencesDialog({initial,settings,close,folders,transfer}:Prop
       {page?.title==='侧边栏'&&<><h2>笔记列表</h2>{row('sidebar','列表间距','紧凑模式可以同时显示更多笔记')}</>}
       {page?.title==='本地文件夹'&&<><h2>目录与快捷方式</h2>{folders}</>}
       {page?.title==='备份与导入'&&<><h2>本机数据</h2>{transfer}</>}
+      {page?.title==='回收站'&&<><h2>已删除的页面</h2>{trash}</>}
       {page?.title==='快捷键'&&<><h2>常用操作</h2>{[['搜索笔记','Ctrl + K'],['新建笔记','Ctrl + Alt + N'],['打开设置','Ctrl + ,'],['撤销编辑','Ctrl + Z'],['插入区块','/'],['关闭设置','Esc']].map(([name,key])=>
         <div key={key} className="pref-row">{name}<kbd>{key}</kbd></div>)}</>}
     </div></div>

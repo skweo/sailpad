@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {FileText,Workflow,Table2,X,CornerDownLeft,Link2,ListTree,ArrowUpLeft} from 'lucide-react'
+import {FileText,Workflow,Table2,X,CornerDownLeft,Link2,ListTree,ArrowUpLeft,Plus,FolderOpen,Clock3} from 'lucide-react'
 import type {BlockNoteEditor} from '@blocknote/core'
 import type {Note} from './storage'
 import {passages,search,type Page,type Anchor} from './knowledge'
@@ -165,6 +165,63 @@ export function SearchDialog({pages,go,close}:{pages:Page[],go:Go,close:()=>void
       </button>)}
       {!hits.length&&<p>没有匹配的笔记</p>}
       {hits.length>limit&&<button onClick={()=>more(limit+60)}>更多结果</button>}
+      </div>
+    </section>
+  </div>
+}
+
+export function TabPicker({pages,folders,folder,go,create,changeFolder,close}:{
+  pages:Page[],folders:string[],folder:string,go:Go,create:(kind:'page'|'board'|'base')=>void,changeFolder:(folder:string)=>void,close:()=>void
+}){
+  const [query,setQuery]=useState('')
+  const [cursor,move]=useState(0)
+  const scoped=useMemo(()=>pages.filter(page=>page.note.folder===folder),[pages,folder])
+  const hits=useMemo(()=>search(scoped,query),[scoped,query])
+  const recentFolders=useMemo(()=>{
+    const latest=new Map<string,number>()
+    for(const page of pages)latest.set(page.note.folder,Math.max(latest.get(page.note.folder)||0,page.note.updated))
+    return folders.filter(name=>name!==folder).sort((a,b)=>(latest.get(b)||0)-(latest.get(a)||0))
+  },[folders,folder,pages])
+  const active=useRef<HTMLButtonElement>(null)
+  useEffect(()=>{active.current?.scrollIntoView({block:'nearest'})},[cursor,query])
+  useEffect(()=>{
+    const onKeyDown=(event:KeyboardEvent)=>{if(event.key==='Escape')close()}
+    window.addEventListener('keydown',onKeyDown)
+    return ()=>window.removeEventListener('keydown',onKeyDown)
+  },[close])
+  function open(index:number){
+    const hit=hits[index]
+    if(hit)go(hit.page.note,hit.part)
+  }
+  return <div className="overlay tab-picker-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}>
+    <section className="tab-picker" role="dialog" aria-modal="true" aria-label="在当前项目中打开页面">
+      <div className="tab-picker-head"><div><strong>打开页面</strong><small>{folder}</small></div><button title="关闭" onClick={close}><X/></button></div>
+      <form onSubmit={event=>{event.preventDefault();open(cursor)}}>
+        <input autoFocus aria-label="搜索当前项目" placeholder="搜索当前项目中的页面" value={query} onChange={event=>{setQuery(event.target.value);move(0)}}
+          onKeyDown={event=>{
+            if(event.nativeEvent.isComposing||!['ArrowDown','ArrowUp'].includes(event.key)||!hits.length)return
+            event.preventDefault()
+            move((cursor+(event.key==='ArrowDown'?1:-1)+hits.length)%hits.length)
+          }}/>
+      </form>
+      <div className="tab-picker-create" aria-label="新建">
+        <button onClick={()=>create('page')}><Plus/><span>新建页面</span></button>
+        <button onClick={()=>create('board')}><Workflow/><span>新建画布</span></button>
+        <button onClick={()=>create('base')}><Table2/><span>新建 Base</span></button>
+      </div>
+      <div className="tab-picker-list">
+        {hits.map(({page,part},index)=><button key={page.note.id+'-'+(part?.block??'title')} ref={index===cursor?active:null} aria-pressed={index===cursor}
+          onMouseEnter={()=>move(index)} onClick={()=>open(index)}>
+          {icon(page.note)}<span>{page.title}<small>{page.kind}{part?.text?' · '+part.text:''}</small></span>
+          {index===cursor&&<CornerDownLeft/>}
+        </button>)}
+        {!hits.length&&<p>{query?'没有匹配的页面':'这个项目还没有页面'}</p>}
+        {!query&&recentFolders.length>0&&<div className="tab-picker-recent">
+          <div className="tab-picker-section-label"><Clock3/>最近项目</div>
+          {recentFolders.slice(0,5).map(name=><button key={name} onClick={()=>{changeFolder(name);setQuery('');move(0)}}>
+            <FolderOpen/><span>{name}</span><small>{pages.filter(page=>page.note.folder===name).length} 个页面</small>
+          </button>)}
+        </div>}
       </div>
     </section>
   </div>

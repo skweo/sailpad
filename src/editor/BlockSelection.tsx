@@ -3,9 +3,10 @@ import type {BlockNoteEditor,Block} from '@blocknote/core'
 import {ArrowUp,ArrowDown,Copy,CopyPlus,Trash2,GripVertical,X} from 'lucide-react'
 import {Fragment,type Node as PMNode} from '@tiptap/pm/model'
 import {closeHistory} from '@tiptap/pm/history'
-import {Plugin,PluginKey,Selection} from '@tiptap/pm/state'
+import {Plugin,PluginKey,Selection,TextSelection} from '@tiptap/pm/state'
 import {Decoration,DecorationSet} from '@tiptap/pm/view'
 import {edgeSpeed,orderBlockIds,resolveBlockDrop,type DropPreview,type DropRow} from './drop'
+import {caretCoords,intersectingBlockIds,shouldStartMarqueeFromEditor} from './selection'
 import {foldedSections} from '../folding'
 
 const key=new PluginKey<string[]>('blockMarquee')
@@ -84,6 +85,34 @@ export function BlockSelection({editor,expand}:{editor:BlockNoteEditor,expand:(i
         })
       }
       return result
+    }
+    function selectionRows(){
+      const result:{id:string,rect:DOMRect,content:HTMLElement|null}[]=[]
+      for(const el of view.dom.querySelectorAll<HTMLElement>('.bn-block[data-id]')){
+        if(!el.getClientRects().length||el.closest('.fold-hidden'))continue
+        // A container's outer rect includes every nested block. Use only its
+        // own content rect so marquee selection can target its children.
+        const content=el.querySelector<HTMLElement>(':scope > .bn-block-content, :scope > .bn-toggle-wrapper .bn-block-content')
+        result.push({id:el.dataset.id!,rect:content?.getBoundingClientRect()??el.getBoundingClientRect(),content})
+      }
+      return result
+    }
+    function rowAtY(y:number){
+      return selectionRows()
+        .filter(({rect})=>y>=rect.top&&y<=rect.bottom)
+        .sort((a,b)=>Math.abs((a.rect.top+a.rect.bottom)/2-y)-Math.abs((b.rect.top+b.rect.bottom)/2-y))[0]
+    }
+    function placeCaret(content:HTMLElement,x:number,y:number){
+      const inline=content.querySelector<HTMLElement>('.bn-inline-content')
+      if(!inline||!view.dom.contains(inline)||content.querySelector('table'))return
+      const bounds=inline.getBoundingClientRect()
+      const hit=view.posAtCoords(caretCoords(bounds,x,y))
+      const start=view.posAtDOM(inline,0)
+      const end=view.posAtDOM(inline,inline.childNodes.length)
+      const pos=hit&&hit.pos>=start&&hit.pos<=end?hit.pos:x<bounds.left?start:end
+      if(!view.state.doc.resolve(pos).parent.inlineContent)return
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,pos)))
+      view.focus()
     }
     function isDescendant(ancestorId:string,candidateId:string){
       let parent=editor.getParentBlock(candidateId)
@@ -182,7 +211,7 @@ export function BlockSelection({editor,expand}:{editor:BlockNoteEditor,expand:(i
       e.clipboardData.setData('text/html',editor.blocksToFullHTML(items))
       if(e.type==='cut')action.current('delete')
     }
-    let drag:{x:number,y:number,sourceIds?:string[],drop?:DropPreview}|undefined
+    let drag:{x:number,y:number,sourceIds?:string[],content?:HTMLElement|null,started:boolean,drop?:DropPreview}|undefined
     let x=0,y=0,frame=0,lastTime=0,remainder=0
     function stop(){
       drag=undefined
@@ -218,11 +247,7 @@ export function BlockSelection({editor,expand}:{editor:BlockNoteEditor,expand:(i
         const bottom=Math.min(bounds.bottom,Math.max(start,y))
         const left=Math.min(x,drag.x),right=Math.max(x,drag.x)
         rect.style.cssText='left:'+left+'px;top:'+top+'px;width:'+(right-left)+'px;height:'+Math.max(0,bottom-top)+'px'
-        const hits=rows().filter(r=>{
-          const b=r.el.getBoundingClientRect()
-          return b.bottom>Math.min(start,y)&&b.top<Math.max(start,y)&&right>b.left&&left<b.right
-        })
-        mark(hits.flatMap(r=>r.nodes.map(n=>n.attrs.id)))
+        mark(intersectingBlockIds(selectionRows(),{left,right,top:Math.min(start,y),bottom:Math.max(start,y)}))
       }
       rect.hidden=false
     }
@@ -241,7 +266,7 @@ export function BlockSelection({editor,expand}:{editor:BlockNoteEditor,expand:(i
       if(speed&&(Math.abs(delta)<1||scroller.scrollTop!==before))frame=requestAnimationFrame(tick)
     }
     function onScroll(){
-      if(drag&&!frame)frame=requestAnimationFrame(tick)
+      if(drag?.started&&!frame)frame=requestAnimationFrame(tick)
     }
     function down(e:PointerEvent){
       if(!(e.target instanceof Element))return
@@ -260,28 +285,56 @@ export function BlockSelection({editor,expand}:{editor:BlockNoteEditor,expand:(i
       // A floating menu can extend below the last block into the marquee start zone.
       if(!handleDrag&&el.closest('.bn-root:not(.bn-editor)')&&!view.dom.contains(el))return
       const b=view.dom.getBoundingClientRect()
-      if(!moving&&(e.clientY<b.top-12||(e.clientX>=b.left&&e.clientX<=b.right&&e.clientY<b.bottom)))return
+      if(!moving&&e.clientY<b.top-12)return
+      const content=!moving&&view.dom.contains(el)?el.closest<HTMLElement>('.bn-block-content'):null
+      if(content){
+        if(el.closest('table'))return
+        const textRoot=content.querySelector<HTMLElement>('.bn-inline-content')
+        if(!textRoot)return
+        const textRects:DOMRect[]=[]
+        const walker=document.createTreeWalker(textRoot,NodeFilter.SHOW_TEXT)
+        const range=document.createRange()
+        while(walker.nextNode()){
+          const text=walker.currentNode
+          if(text.parentElement?.closest('button,select,[aria-hidden="true"]'))continue
+          if(!text.textContent?.trim())continue
+          range.selectNodeContents(text)
+          textRects.push(...Array.from(range.getClientRects()))
+        }
+        if(!shouldStartMarqueeFromEditor(textRects,e.clientX,e.clientY))return
+      }
       if(e.clientX>=scroller.getBoundingClientRect().left+scroller.clientLeft+scroller.clientWidth)return
       e.preventDefault()
       e.stopPropagation()
-      if(moving)document.body.classList.add('desktop-block-dragging')
-      const scrollTop=scroller.scrollTop
-      view.dom.blur()
-      if(scroller.scrollTop!==scrollTop)scroller.scrollTop=scrollTop
-      window.getSelection()?.removeAllRanges()
+      if(moving){
+        document.body.classList.add('desktop-block-dragging')
+        clearTextSelection()
+      }
       x=e.clientX
       y=e.clientY
       const selectedIds=selected()
       const sourceIds=handleDrag
         ?orderedIds(selectedIds.includes(handleId!)?selectedIds:[handleId!])
         :pickedDrag?orderedIds(selectedIds):undefined
-      drag={x,y:y+scroller.scrollTop,sourceIds}
+      drag={x,y:y+scroller.scrollTop,sourceIds,content,started:false}
+    }
+    function clearTextSelection(){
+      const scrollTop=scroller.scrollTop
+      view.dom.blur()
+      if(scroller.scrollTop!==scrollTop)scroller.scrollTop=scrollTop
+      window.getSelection()?.removeAllRanges()
+    }
+    function startDrag(){
+      if(!drag||drag.started||Math.hypot(x-drag.x,y+scroller.scrollTop-drag.y)<=3)return
+      drag.started=true
+      if(!drag.sourceIds)clearTextSelection()
     }
     function pointer(e:PointerEvent){
       if(!drag)return
       x=e.clientX
       y=e.clientY
-      if(!frame)frame=requestAnimationFrame(tick)
+      startDrag()
+      if(drag.started&&!frame)frame=requestAnimationFrame(tick)
     }
     function nativeDrag(e:DragEvent){
       if(!(e.target instanceof Element))return
@@ -295,11 +348,16 @@ export function BlockSelection({editor,expand}:{editor:BlockNoteEditor,expand:(i
       if(!drag)return
       x=e.clientX
       y=e.clientY
-      if(Math.hypot(x-drag.x,y+scroller.scrollTop-drag.y)>3)draw()
-      else drag.drop=undefined
-      const {sourceIds,drop}=drag
+      startDrag()
+      if(drag.started)draw()
+      const {sourceIds,drop,content,started,x:left,y:top}=drag
       stop()
       if(sourceIds&&drop?.targetId&&drop.placement)moveNested(sourceIds,drop.targetId,drop.placement)
+      else if(!started&&!sourceIds){
+        const clientY=top-scroller.scrollTop
+        const target=content??rowAtY(clientY)?.content
+        if(target)placeCaret(target,left,clientY)
+      }
     }
     function keydown(e:KeyboardEvent){
       if((e.target as Element)?.closest?.('.overlay, .preferences'))return

@@ -1,9 +1,11 @@
 import {useCallback,useEffect} from 'react'
+import {insertOrUpdateBlockForSlashMenu} from '@blocknote/core'
 import {getDefaultReactSlashMenuItems,SuggestionMenuController,useBlockNoteEditor,useExtension,useExtensionState,useEditorState,useComponentsContext,SideMenu,SideMenuController,DragHandleButton} from '@blocknote/react'
 import {filterSuggestionItems,SuggestionMenu,SideMenuExtension} from '@blocknote/core/extensions'
 import {Decoration,DecorationSet} from '@tiptap/pm/view'
 import {Plugin,PluginKey,TextSelection} from '@tiptap/pm/state'
-import {Plus} from 'lucide-react'
+import {Link2,Plus,SquareSigma} from 'lucide-react'
+import {formula,tokens} from '../math/latex'
 
 function AddBelow({expand}:{expand:(id:string)=>void}){
   const editor=useBlockNoteEditor()
@@ -40,15 +42,32 @@ export function InsertMenu({expand}:{expand:(id:string)=>void}){
     const choices=getDefaultReactSlashMenuItems(editor) as Array<ReturnType<typeof getDefaultReactSlashMenuItems>[number]&{key:string}>
     const commonKeys=['paragraph','heading','bullet_list']
     const common=commonKeys.flatMap(key=>choices.filter(item=>item.key===key)
-      .map(item=>({...item,group:'常用',subtext:'',size:'small' as const})))
+      .map(item=>({...item,group:'常用'})))
     const remaining=choices.filter(item=>!commonKeys.includes(item.key))
-    const divider=remaining.findIndex(item=>item.title==='分割线')
-    const insert=divider<0?[]:remaining.splice(divider,1).map(item=>({...item,group:'插入',subtext:'',size:'small' as const}))
+    const divider=remaining.findIndex(item=>item.key==='divider')
+    const insert=divider<0?[]:remaining.splice(divider,1).map(item=>({...item,group:'插入'}))
+    const advanced:typeof choices=[
+      {key:'display_formula',title:'段落公式',aliases:['公式','数学','equation','math','latex'],
+        group:'高级功能',icon:<SquareSigma size={18}/>,onItemClick:()=>{
+          editor.transact(tr=>{
+            const block=insertOrUpdateBlockForSlashMenu(editor,{type:'paragraph',content:'$$$$'})
+            editor.setTextCursorPosition(block,'start')
+            // Leave the cursor between the delimiters for in-place LaTeX editing.
+            tr.setSelection(TextSelection.create(tr.doc,tr.selection.from+2)).setStoredMarks([])
+          })
+          editor.focus()
+        }},
+      {key:'page_link',title:'页面链接',aliases:['笔记链接','双向链接','反向链接','wiki','link'],
+        group:'高级功能',icon:<Link2 size={18}/>,onItemClick:()=>{
+          editor.focus()
+          editor.insertInlineContent('[[',{updateSelection:true})
+        }}
+    ]
     return filterSuggestionItems([
       ...common,
       ...insert,
-      ...remaining.map(item=>({...item,subtext:'',size:'small' as const}))
-    ],query)
+      ...remaining.flatMap(item=>item.key==='table'?[item,...advanced]:[item])
+    ].map(item=>({...item,subtext:'',size:'small' as const})),query)
   },[editor])
 
   useEffect(()=>{
@@ -87,8 +106,13 @@ export function InsertMenu({expand}:{expand:(id:string)=>void}){
           !['paragraph','heading','quote','codeBlock'].includes(parent.type.name))return
         if(!selection.empty)tr.deleteSelection()
         const at=tr.selection.$from
-        // Keep multi-line source intact when exiting a code block.
-        const split=parent.type.name!=='codeBlock'&&at.parentOffset<at.parent.content.size
+        // Enter leaves a standalone display formula intact, even while editing its LaTeX.
+        const text=at.parent.textContent.trim()
+        const match=parent.type.name==='paragraph'&&selection.empty&&at.parent.childCount===1&&
+          at.parent.firstChild?.isText&&!at.parent.firstChild.marks.length&&(text.startsWith('$$')||text.startsWith('\\['))
+          ?tokens(text).next().value:undefined
+        const displayFormula=match?.[0]===text&&!!formula(match)
+        const split=parent.type.name!=='codeBlock'&&!displayFormula&&at.parentOffset<at.parent.content.size
         const tail=split?at.parent.content.cut(at.parentOffset):undefined
         if(split)tr.delete(at.pos,at.end())
         const pos=tr.selection.$from.after(at.depth-1)
