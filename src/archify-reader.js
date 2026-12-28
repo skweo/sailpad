@@ -78,6 +78,7 @@
         if(fragment!==undefined)revealFragment(fragment)
         else if(node)reveal(document.querySelector('[data-sailpad-index="'+CSS.escape(node)+'"]'))
         else if(top)scrollTo({top,behavior:'instant'})
+        send('sailpad-applied')
       })
       return
     }
@@ -117,13 +118,21 @@
         bar.append(button)
       }
     }
+    let theme
+    function applyTheme(){
+      if(!theme||document.documentElement.dataset.theme===theme)return
+      if(api?.theme)api.theme.toggle()
+      else document.documentElement.dataset.theme=theme
+    }
+    // WebView can report a scheme change while moving focus between frames.
+    // Reapply the host choice after the viewer's system preference listener.
+    matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>requestAnimationFrame(applyTheme))
     window.addEventListener('message',e=>{
       if(e.source!==parent||e.data?.type!=='sailpad-view')return
-      const {theme,node}=e.data
-      if(document.documentElement.dataset.theme!==theme){
-        if(api?.theme)api.theme.toggle()
-        else document.documentElement.dataset.theme=theme
-      }
+      const {node}=e.data
+      theme=e.data.theme
+      applyTheme()
+      send('sailpad-applied')
       if(!node)return
       const el=svg?.querySelector('[data-node-id="'+CSS.escape(node)+'"]')
       if(!el)return

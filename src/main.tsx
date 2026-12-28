@@ -1,4 +1,7 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
+import {savePdf,loadPdf,exportPdf,type Excerpt} from './pdf'
+import {pdfQuote} from './knowledge'
+const PdfView=lazy(()=>import('./PdfView'))
 import {HtmlView} from './ArchifyView'
 import {diagramName,readDiagram} from './archify'
 import {pageIcon,Tabs,Outline,SearchDialog,TabPicker,pageOf,useJump,type Jump,type Go} from './Navigation'
@@ -167,7 +170,7 @@ function Sheet({note,patch,api,focusTitle,theme,pages,go,jump,create}:{pages:Pag
       <EmojiMenu/>
       <FormattingToolbarController formattingToolbar={SelectionToolbar}/>
     </BlockNoteView>
-    <Wiki editor={editor} pages={pages} open={p=>go(p.note)} create={create}/>
+    <Wiki editor={editor} pages={pages} open={(p,at)=>go(p.note,at)} create={create}/>
     <BlockSelection editor={editor} expand={expand}/>
   </article>
 }
@@ -312,7 +315,14 @@ function App({initial}:{initial:Note[]}){
     try{
       const path=await chooseFolder()
       if(!path)return ''
-      if(folder)setSidebarOrder(old=>({...old,projectPaths:{...old.projectPaths,[folder]:path}}))
+      if(folder){
+        const previous=sidebarOrder.projectPaths[folder]
+        if(desktop&&path!==previous){
+          const hashes=new Set(live.current.flatMap(n=>n.folder===folder&&n.pdf?[n.pdf.hash]:[]))
+          for(const hash of hashes)await savePdf(await loadPdf(hash,previous),path)
+        }
+        setSidebarOrder(old=>({...old,projectPaths:{...old.projectPaths,[folder]:path}}))
+      }
       return path
     }catch(e){notify(e instanceof Error?e.message:'无法打开项目目录')}
     return ''
@@ -449,6 +459,7 @@ function App({initial}:{initial:Note[]}){
   type BoardActions={undo:()=>void,redo:()=>void}
   const boards={left:useRef<BoardActions|null>(null),right:useRef<BoardActions|null>(null)}
   const file=useRef<HTMLInputElement>(null)
+  const pdfInput=useRef<HTMLInputElement>(null)
   const diagramInput=useRef<HTMLInputElement>(null)
   const destination=useRef<{folder:string,side:Side}>(null)
   const newId=useRef('')
@@ -519,6 +530,7 @@ function App({initial}:{initial:Note[]}){
   // A second command or keystroke may arrive before React renders the first.
   // Update the mounted editor and its body reference together in one turn.
   function writeBody(note:Note,body:Note['body'],append=false){
+    if(note.pdf)throw Error('PDF 原文为只读，请在笔记中添加内容')
     if(note.diagram)throw Error('HTML 预览为只读，请在笔记中添加内容')
     const sheet=Object.values(editors).find(ref=>ref.current?.id===note.id)?.current
     if(sheet?.id===note.id){
@@ -568,6 +580,7 @@ function App({initial}:{initial:Note[]}){
     if(command.op==='link_notes'){
       const target=noteByIdOrTitle(args.targetId??args.targetTitle)
       if(!target)throw Error('找不到要链接的目标笔记')
+      if(note.pdf||target.pdf)throw Error('请从笔记中引用 PDF')
       if(note.diagram||target.diagram)throw Error('HTML 预览为只读，请在笔记中插入链接')
       const writes:Promise<boolean>[]=[]
       const link=(from:Note,to:Note)=>writeBody(from,[{id:crypto.randomUUID(),...wikiLinkBlock(to.id,titleOf(to))} as never],true)
@@ -682,15 +695,65 @@ function App({initial}:{initial:Note[]}){
     newId.current=n.id
     if(board||base)setEditingTab(n.id)
   }
+  function choosePdf(folder=selectedFolder||current?.folder||folders[0]||'我的项目',side:Side=focused){
+    destination.current={folder,side}
+    pdfInput.current?.click()
+  }
+  async function importPdf(file:File,folder:string){
+    if(file.size>128*1024*1024)throw Error('PDF 不可超过 128 MB')
+    const data=await file.arrayBuffer()
+    if(new TextDecoder().decode(data.slice(0,5))!=='%PDF-')throw Error('文件不是有效的 PDF')
+    const {validateDocument}=await import('./pdfDocument')
+    await validateDocument(data)
+    const hash=await savePdf(data,sidebarOrder.projectPaths[folder])
+    const existing=live.current.find(n=>!n.trash&&n.folder===folder&&n.pdf?.hash===hash)
+    if(existing){
+      reload(existing.id)
+      return existing
+    }
+    const note={...createNote(folder,file.name.slice(0,-4)),pdf:{name:file.name,hash}}
+    if(!await storeNote(note))throw Error('PDF 记录保存失败')
+    return note
+  }
+  function downloadPdf(note:Note){
+    if(note.pdf)void exportPdf(note.pdf,sidebarOrder.projectPaths[note.folder]).catch(()=>notify('文件缺失，请重新导入原 PDF'))
+  }
+  function cite(source:Note,side:Side,excerpt:Excerpt){
+    const to=opposite(side),sheet=editors[to].current
+    const block=pdfQuote(source.id,titleOf(source),excerpt)
+    if(sheet&&panes.visible(to)===sheet.id){
+      const target=live.current.find(n=>n.id===sheet.id&&!n.trash)
+      if(!target||sheet.base!==target.body||sheet.editor.prosemirrorView.composing){
+        notify('笔记正在同步或输入中，请稍后重试')
+        return false
+      }
+      const {editor}=sheet
+      const cursor=editor.getTextCursorPosition().block
+      if(cursor.type==='paragraph'&&!cursor.content?.length&&!cursor.children.length)
+        editor.replaceBlocks([cursor],[block])
+      else editor.insertBlocks([block],cursor,'after')
+      notify('已引用到「'+titleOf(target)+'」')
+    }else{
+      const target=createNote(source.folder,titleOf(source)+' · 阅读笔记',[block,{type:'paragraph'}])
+      void storeNote(target)
+      select(target,to,undefined,true)
+    }
+    return true
+  }
   function chooseHtml(folder=selectedFolder||current?.folder||folders[0]||'我的项目',side:Side=focused){
     destination.current={folder,side}
     diagramInput.current?.click()
   }
-  async function importHtml(files:File[],folder:string,side:Side){
+  async function importDocuments(files:File[],folder:string,side:Side){
     if(!files.length)return
     let first:Note|undefined,failures=0,reason=''
     for(const file of files){
       try{
+        if(/\.pdf$/i.test(file.name)){
+          const pdf=await importPdf(file,folder)
+          first??=pdf
+          continue
+        }
         const {title,diagram}=await readDiagram(file)
         const found=live.current.find(n=>!n.trash&&n.folder===folder&&n.diagram?.name===file.name&&n.diagram.html===diagram.html)
         const note=found||{...createNote(folder,title),diagram}
@@ -703,7 +766,7 @@ function App({initial}:{initial:Note[]}){
         first??=note
       }catch(error){
         failures++
-        reason=error instanceof Error?error.message:'HTML 保存失败'
+        reason=error instanceof Error?error.message:String(error||'文件保存失败')
       }
     }
     if(first)select(first,side,undefined,true)
@@ -783,6 +846,7 @@ function App({initial}:{initial:Note[]}){
     function context(e:MouseEvent){
       const target=e.target instanceof Element?e.target:null
       if(!target?.closest('.app')||target.closest('.context-menu'))return
+      if(target.closest('.pdf-reader')&&!target.closest('input')){e.preventDefault();return}
       if(target.closest('.workspace'))return
       if(target.closest('input,textarea,select'))return
       e.preventDefault()
@@ -854,16 +918,16 @@ function App({initial}:{initial:Note[]}){
     const tabs=panes.tabs(side)
     const api=editors[side],boardActions=boards[side],jump=panes.jump(side)
     const tool=right?panes.tool:undefined
-    const open:Go=(note,anchor)=>select(note,side,anchor)
+    const open:Go=(note,anchor)=>anchor?.pdf&&note.pdf?select(note,opposite(side),anchor,true):select(note,side,anchor)
     const savePage=(p:Partial<Note>,source?:OpenSheet)=>{if(id)patch(p,source,id)}
     const create=(folder=current?.folder||selectedFolder||leftNote?.folder||folders[0]||'我的项目',board=false,base=false,favorite=false)=>add(folder,board,base,favorite,side)
     const folder=current?.folder||selectedFolder||leftNote?.folder||folders[0]||'我的项目'
     function dropPage(e:React.DragEvent){
       const files=Array.from(e.dataTransfer.files)
-      if(files.some(f=>/\.html?$/i.test(f.name))){
+      if(files.some(f=>/\.(html?|pdf)$/i.test(f.name))){
         e.preventDefault()
         e.stopPropagation()
-        void importHtml(files,folder,side)
+        void importDocuments(files,folder,side)
         return
       }
       const key=e.dataTransfer.getData('application/x-sailpad-page')
@@ -880,7 +944,7 @@ function App({initial}:{initial:Note[]}){
       role="region" aria-label={right?'右栏':'左栏'} data-focused={side===focused}
       onPointerDownCapture={()=>{if(side!==focused)panes.focus(side)}} onFocusCapture={()=>{if(side!==focused)panes.focus(side)}}
       onDragOverCapture={e=>{
-        if(Array.from(e.dataTransfer.items).some(item=>item.kind==='file'&&item.type==='text/html')){
+        if(Array.from(e.dataTransfer.items).some(item=>item.kind==='file'&&['application/pdf','text/html'].includes(item.type))){
           e.preventDefault()
           e.stopPropagation()
           e.dataTransfer.dropEffect='copy'
@@ -922,16 +986,16 @@ function App({initial}:{initial:Note[]}){
           {menu===side&&<div className="menu" role="menu">
             {!desktop&&<button role="menuitem" onClick={()=>{toggleTheme();setMenu(false)}}>{theme==='dark'?<Sun/>:<Moon/>}{themeLabel}</button>}
             {current&&<>
-              {!desktop&&!current.base&&!current.diagram&&<>
+              {!desktop&&!current.base&&!current.pdf&&!current.diagram&&<>
                 <button role="menuitem" onClick={()=>{undo();setMenu(false)}}><Undo2/>{current.board?'撤销画布操作':'撤销正文编辑'}</button>
                 <button role="menuitem" onClick={()=>{redo();setMenu(false)}}><Redo2/>{current.board?'重做画布操作':'重做正文编辑'}</button>
               </>}
               {!desktop&&!right&&<button role="menuitem" onClick={()=>{toggleOutline();setMenu(false)}}><ListTree/>{outlineLabel}</button>}
               <button role="menuitem" onClick={()=>{savePage({favorite:!current.favorite});setMenu(false)}}><Star className={current.favorite?'star':''}/>{current.favorite?'取消收藏':'收藏页面'}</button>
               <div className="menu-divider"/>
-              {!current.diagram&&!current.board&&!current.base&&<button role="menuitem" onClick={()=>{savePage({cover:!current.cover});setMenu(false)}}><Picture/>{current.cover?'移除封面':'添加山水封面'}</button>}
+              {!current.pdf&&!current.diagram&&!current.board&&!current.base&&<button role="menuitem" onClick={()=>{savePage({cover:!current.cover});setMenu(false)}}><Picture/>{current.cover?'移除封面':'添加山水封面'}</button>}
               <button role="menuitem" onClick={()=>{show('移动到项目');setMenu(false)}}><FolderInput/>移动到项目</button>
-              {current.diagram?<button role="menuitem" onClick={()=>{
+              {current.pdf?<button role="menuitem" onClick={()=>{downloadPdf(current);setMenu(false)}}><Download/>导出原始 PDF</button>:current.diagram?<button role="menuitem" onClick={()=>{
                 download(current.diagram!.name,current.diagram!.html)
                 setMenu(false)
               }}><Download/>导出原始 HTML</button>:current.base?<button role="menuitem" onClick={()=>{show('备份与导入');setMenu(false)}}><Download/>备份全部数据</button>:current.board?<button role="menuitem" onClick={()=>{
@@ -956,15 +1020,21 @@ function App({initial}:{initial:Note[]}){
       {tool==='outline'&&leftNote?<Outline pages={pages} note={leftNote}
         go={(note,anchor)=>select(note,note.id===leftNote.id?'left':'right',anchor)}/>:
         tool?<SideStart pages={pages} leftId={leftNote?.id} go={(n,at)=>select(n,'right',at,true)}
-          create={()=>create()} diagram={()=>chooseHtml(folder,side)} outline={()=>panes.display('outline')} cancel={panes.dismiss}/>:
-        current?.diagram?<HtmlView key={current.id} id={current.id} positions={scrollPositions.current} diagram={current.diagram} theme={theme} jump={jump}
+          create={()=>create()} diagram={()=>chooseHtml(folder,side)} pdf={()=>choosePdf(folder,side)} outline={()=>panes.display('outline')} cancel={panes.dismiss}/>:
+        current?.pdf?<Suspense fallback={<div className="empty">正在打开 PDF…</div>}>
+          <PdfView key={current.id+'-'+(revision[current.id]||0)} id={current.id} pdf={current.pdf} path={sidebarOrder.projectPaths[current.folder]} jump={jump}
+            target={active.find(n=>n.id===panes.visible(opposite(side))&&!n.board&&!n.base&&!n.diagram&&!n.pdf)}
+            pages={pages} cite={excerpt=>cite(current,side,excerpt)} save={pdf=>savePage({pdf})}
+            follow={(note,at)=>select(note,opposite(side),at,true)} focused={side===focused}/>
+        </Suspense>:
+        current?.diagram?<HtmlView tabs={tabs} id={current.id} positions={scrollPositions.current} diagram={current.diagram} theme={theme} jump={jump}
           search={()=>{panes.focus(side);show('搜索笔记')}} split={panes.toggle}
-          drop={files=>void importHtml(files,folder,side)}
+          drop={files=>void importDocuments(files,folder,side)}
           activate={()=>{panes.focus(side);setMenu(false);setContextMenu(null)}}
           follow={href=>followHtml(current.folder,side,href)}/>:
         <PaneScroll id={id} key={id+'-'+(revision[id||'']||0)} positions={scrollPositions.current}>
         {current?.base?<Base owner={current} config={current.base} notes={active} save={base=>savePage({base})} update={storeNote} open={open} create={create}/>:current?.board?<Suspense fallback={<div className="empty">正在打开画布…</div>}>
-          <Canvas jump={jump} theme={theme} initial={current.board} save={board=>savePage({board})} actions={boardActions} notes={active.filter(n=>!n.board&&!n.base&&!n.diagram)} open={open}/>
+          <Canvas jump={jump} theme={theme} initial={current.board} save={board=>savePage({board})} actions={boardActions} notes={active.filter(n=>!n.board&&!n.base&&!n.diagram&&!n.pdf)} open={open}/>
         </Suspense>:current?<Sheet pages={pages} go={open} jump={jump} create={title=>{
           const linked=createNote(current.folder,title)
           storeNote(linked)
@@ -976,11 +1046,17 @@ function App({initial}:{initial:Note[]}){
     </div>
   }
   return <div className={'app '+theme+' '+settings.classes+(desktop?' desktop':'')+(split?' split':'')+(hidden?' compact':'')}>
+    <input ref={pdfInput} hidden type="file" accept=".pdf,application/pdf" multiple aria-label="选择 PDF" onChange={e=>{
+      const target=destination.current
+      const files=Array.from(e.currentTarget.files||[])
+      e.currentTarget.value=''
+      if(target)void importDocuments(files,target.folder,target.side)
+    }}/>
     <input ref={diagramInput} hidden type="file" accept=".html,.htm" multiple aria-label="选择网页或 Archify 架构图" onChange={e=>{
       const target=destination.current
       const files=Array.from(e.currentTarget.files||[])
       e.currentTarget.value=''
-      if(target)void importHtml(files,target.folder,target.side)
+      if(target)void importDocuments(files,target.folder,target.side)
     }}/>
     {desktop?<TitleBar hidden={hidden} modalOpen={!!modal} toggleSidebar={toggleSidebar} back={navigate('back')} forward={navigate('forward')} onError={notify}
       menus={{
@@ -988,14 +1064,15 @@ function App({initial}:{initial:Note[]}){
           {label:'新建页面',shortcut:'Ctrl Alt N',run:()=>add()},
           {label:'新建画布',run:()=>add(undefined,true)},
           {label:'新建 Base',run:()=>add(undefined,false,true)},
+          {label:'打开 PDF…',run:()=>choosePdf()},
           {label:'打开 HTML…',run:()=>chooseHtml()},
           {label:'新建项目',run:()=>show('新建项目')},
           {label:'备份与导入',run:()=>show('备份与导入')},
           {label:'设置',shortcut:'Ctrl ,',run:()=>show('设置')}
         ],
         编辑:[
-          {label:'撤销',run:undo,disabled:!current||!!current.base||!!current.diagram},
-          {label:'重做',run:redo,disabled:!current||!!current.base||!!current.diagram}
+          {label:'撤销',run:undo,disabled:!current||!!current.base||!!current.pdf||!!current.diagram},
+          {label:'重做',run:redo,disabled:!current||!!current.base||!!current.pdf||!!current.diagram}
         ],
         视图:[
           {label:hidden?'展开侧栏':'收起侧栏',shortcut:'Ctrl \\',run:toggleSidebar},
@@ -1073,6 +1150,7 @@ function App({initial}:{initial:Note[]}){
         const folder=tabPickerFolder||current?.folder||selectedFolder||folders[0]||'我的项目'
         setTabPickerOpen(false)
         if(kind==='page')add(folder)
+        else if(kind==='pdf')choosePdf(folder)
         else if(kind==='diagram')chooseHtml(folder,'left')
         else if(kind==='board')add(folder,true)
         else add(folder,false,true)
@@ -1146,6 +1224,7 @@ function App({initial}:{initial:Note[]}){
         <div className="context-menu-label">项目操作</div>
         <button onClick={()=>{selectProject(folder);setExpanded(old=>old.includes(folder)?old:[...old,folder]);add(folder);close()}}><Plus/><span>新建页面</span><kbd>Ctrl Alt N</kbd></button>
         <button onClick={()=>{selectProject(folder);setExpanded(old=>old.includes(folder)?old:[...old,folder]);close()}}><FolderOpen/><span>打开项目</span></button>
+        <button onClick={()=>{close();choosePdf(folder)}}><BookOpen/><span>打开 PDF…</span></button>
         <button onClick={()=>{close();chooseHtml(folder)}}><FileCode2/><span>打开 HTML…</span></button>
         <button onClick={()=>{setRenameDraft(folder);setRenameProject(folder);close()}}><Pencil/><span>重命名项目</span></button>
         <button onClick={()=>toggleProjectPin(folder)}>{pinned?<PinOff/>:<Pin/>}<span>{pinned?'取消置顶项目':'置顶项目'}</span></button>
@@ -1160,7 +1239,7 @@ function App({initial}:{initial:Note[]}){
     {contextMenu?.kind==='note'&&(()=>{
       const note=live.current.find(item=>item.id===contextMenu.noteId)
       if(!note)return null
-      const label=note.diagram||note.board||note.base?kindOf(note):'页面'
+      const label=note.pdf||note.diagram||note.board||note.base?kindOf(note):'页面'
       const pinned=!!note.pinnedAt
       const close=()=>setContextMenu(null)
       return <div className="context-menu context-menu-note" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-370))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
@@ -1173,8 +1252,9 @@ function App({initial}:{initial:Note[]}){
         <button onClick={()=>{close();select(note);show('移动到项目')}}><FolderInput/><span>移动到项目</span></button>
         {note.board&&<button onClick={()=>{const links=new Set(note.board?.nodes.map(node=>node.data.noteId));download(titleOf(note)+'.json',JSON.stringify({format:'note-one/1',notes:[note,...active.filter(item=>links.has(item.id))]}));close()}}><Download/><span>导出画布与引用笔记</span></button>}
         {note.base&&<button onClick={()=>{close();show('备份与导入')}}><Download/><span>备份 Base 数据</span></button>}
+        {note.pdf&&<button onClick={()=>{downloadPdf(note);close()}}><Download/><span>导出原始 PDF</span></button>}
         {note.diagram&&<button onClick={()=>{download(note.diagram!.name,note.diagram!.html);close()}}><Download/><span>导出原始 HTML</span></button>}
-        {!note.diagram&&!note.board&&!note.base&&<button onClick={()=>{storeNote({...note,cover:!note.cover,updated:Date.now()});close()}}><Picture/><span>{note.cover?'移除封面':'添加封面'}</span></button>}
+        {!note.pdf&&!note.diagram&&!note.board&&!note.base&&<button onClick={()=>{storeNote({...note,cover:!note.cover,updated:Date.now()});close()}}><Picture/><span>{note.cover?'移除封面':'添加封面'}</span></button>}
         {contextMenu.selectedText&&<button onClick={()=>{void copyText(contextMenu.selectedText!,'已复制选中内容');close()}}><Copy/><span>复制选中内容</span></button>}
         <button onClick={()=>{void copyText(titleOf(note),'已复制页面标题');close()}}><Copy/><span>复制页面标题</span></button>
         <div className="context-separator"/>

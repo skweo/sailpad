@@ -32,6 +32,12 @@ const textOf=value=>{
   const item=value
   return [item.text,item.content,item.children,item.rows,item.cells].filter(Boolean).map(textOf).join(' ')
 }
+function references(value,id){
+  if(!value||typeof value!=='object')return false
+  if(Array.isArray(value))return value.some(item=>references(item,id))
+  if(value.type==='link'&&value.href?.split('?')[0]==='#note-'+id)return true
+  return ['content','children','rows','cells'].some(key=>references(value[key],id))
+}
 const titleOf=note=>note.title||'无标题笔记'
 const noteSummary=note=>({id:note.id,title:titleOf(note),folder:note.folder,updated:note.updated,trash:!!note.trash,tags:note.tags||''})
 async function state(){return bridge({kind:'read'})}
@@ -65,7 +71,7 @@ server.registerTool('search_notes',{
   const terms=query.toLowerCase().split(/\s+/).filter(Boolean)
   const matches=notes.filter(note=>{
     if(note.trash&&!includeTrash)return false
-    const haystack=[titleOf(note),note.folder,note.tags||'',textOf(note.body)].join('\n').toLowerCase()
+    const haystack=[titleOf(note),note.folder,note.tags||'',textOf(note.body),...(note.pdf?.marks||[]).map(m=>m.text)].join('\n').toLowerCase()
     return terms.every(term=>haystack.includes(term))
   }).sort((a,b)=>(b.updated||0)-(a.updated||0)).slice(0,limit).map(noteSummary)
   return result(matches)
@@ -135,7 +141,7 @@ server.registerTool('link_notes',{
 
 server.registerTool('list_backlinks',{
   title:'查看反向链接',
-  description:'列出正文中引用指定笔记标题的页面。',
+  description:'列出正文中引用指定笔记或 PDF 的页面。',
   inputSchema:{id:z.string().optional(),title:z.string().optional()},
   annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
 },async({id,title})=>run(async()=>{
@@ -143,7 +149,7 @@ server.registerTool('list_backlinks',{
   const target=notes.find(item=>id&&item.id===id)||notes.find(item=>title&&titleOf(item)===title)
   if(!target)throw Error('找不到指定笔记')
   const marker='[['+titleOf(target)+']]'.toLowerCase()
-  const links=notes.filter(note=>note.id!==target.id&&!note.trash&&textOf(note.body).toLowerCase().includes(marker)).map(noteSummary)
+  const links=notes.filter(note=>note.id!==target.id&&!note.trash&&(references(note.body,target.id)||textOf(note.body).toLowerCase().includes(marker))).map(noteSummary)
   return result(links)
 }))
 

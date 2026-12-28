@@ -179,6 +179,7 @@ async function main() {
     if (!text) throw new Error('请通过 --text 提供要追加的内容。')
     const item = resolveNote(notes, positionals.join(' '))
     if (visibleBody(item) !== item.markdown) throw new Error('这篇笔记的 Markdown 正文已在 Sailpad 外部修改。请先在 Sailpad 打开并保存，再追加内容。')
+    if (item.note.pdf) throw Error('PDF 为只读，请向笔记追加内容')
     const note = { ...item.note, updated: Date.now(), body: [...item.note.body, ...text.split(/\r?\n/).map(paragraph)] }
     const oldMarkdown = visibleBody(item)
     const addedMarkdown = text.replace(/\r\n?/g, '\n')

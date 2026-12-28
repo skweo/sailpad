@@ -6,7 +6,7 @@ const host = '127.0.0.1'
 const port = 5186
 const address = 'http://' + host + ':' + port
 const root = path.join(__dirname, 'dist')
-const mime = {'.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.html':'text/html; charset=utf-8','.woff2':'font/woff2','.json':'application/json'}
+const mime = {'.mjs':'text/javascript','.wasm':'application/wasm','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.html':'text/html; charset=utf-8','.woff2':'font/woff2','.json':'application/json'}
 function open(){
   if(!process.argv.includes('--quiet'))execFile('explorer.exe',[address])
 }

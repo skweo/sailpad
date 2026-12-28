@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 use tauri::State;
+mod pdf;
 
 #[derive(Default)]
 struct BridgeState {
@@ -473,7 +474,7 @@ pub fn run() {
     start_mcp_http_bridge(bridge_state.clone());
     tauri::Builder::default()
         .manage(bridge_state)
-        .invoke_handler(tauri::generate_handler![local_action, mcp_bridge])
+        .invoke_handler(tauri::generate_handler![local_action, mcp_bridge, pdf::put_pdf, pdf::get_pdf])
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

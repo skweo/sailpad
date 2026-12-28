@@ -1,6 +1,6 @@
 # <img src="public/mark.svg" width="32" height="32" alt=""> Sailpad
 
-一款面向 Windows 的本地优先中文笔记应用。支持区块编辑、LaTeX、代码高亮、无限画布、Base 数据库、本地 MCP 和命令行工具。
+一款面向 Windows 的本地优先中文笔记应用。支持区块编辑、LaTeX、代码高亮、PDF 阅读与引用、无限画布、Base 数据库、本地 MCP 和命令行工具。
 
 [![CI](https://github.com/skweo/sailpad/actions/workflows/ci.yml/badge.svg)](https://github.com/skweo/sailpad/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-MIT-256249)](LICENSE)
 
@@ -10,6 +10,7 @@
 - 双栏编辑，按 `Ctrl + Alt + S` 切换右栏，按住 `Alt` 点击侧栏页面在右侧打开。支持跨栏拖动标签、目录与反向链接
 - 行内公式、段落公式和 LaTeX 渲染
 - C/C++、Python、MATLAB、HTML、Bash、Go、CSS、JSON、Markdown、R、Rust、PHP、PowerShell 等代码高亮
+- PDF 目录、全文查找、缩放、阅读位置记忆、高亮、可折叠引用与原文回跳
 - 标签栏「＋」→「打开 HTML」，或拖入本地文件。支持 UTF-8 单文件静态网页（≤16 MB）、目录、正文搜索和原文件导出。普通网页禁用脚本和外部资源。
 - 自动识别 [Archify](https://github.com/tt-a1i/archify) 架构图，支持搜索节点。主图与子图请一起导入同一项目。
 - 无限画布，支持文字、图片、笔记引用、实体关系图谱、脑图和电路图
@@ -21,6 +22,17 @@
 - 本地 MCP Server，可让 Codex 搜索和修改笔记
 
 桌面版项目笔记保存为项目文件夹根目录下的 Markdown 文件。文件内包含隐藏的 Sailpad 元数据，用来还原区块、画布和数据库内容。设置了工作区的笔记以该文件夹为主存储，未设置工作区的笔记保存在本机应用数据中。首次迁移会先写入并核对 Markdown 文件，再清理对应的旧应用数据副本。
+
+## PDF 阅读与引用
+
+1. 点击标签栏「＋ → 打开 PDF」，或把文件拖进目标栏。支持未加密的 PDF，单个文件最大 128 MB。
+2. 在 PDF 栏按 `Ctrl + F` 查找。选中文字可复制、高亮或引用。扫描件没有文字层时只能看图，暂不提供 OCR。
+3. 另一栏打开笔记时，引用插入光标所在区块下方，空段落直接替换。没有可编辑笔记时，点「新建并引用」。
+4. 点引用左侧箭头展开摘录，点文件名和页码在另一栏定位原文。浅绿色定位提示约 4 秒后消失，手动添加的黄色高亮会保留。PDF 工具栏的「反向链接」可返回引用处，「高亮」可定位或删除标记。
+
+**存储与备份**　桌面端已设置工作区时，项目下的 `Sailpad-PDF/` 按内容保存 PDF 副本，摘录和高亮写入 Markdown 的元数据。原件保持不变。网页端和未设置工作区的项目使用本机 IndexedDB。JSON 备份只含记录和标记，请同时备份 `Sailpad-PDF/` 或保留原件。缺失时可在同一项目重新导入内容相同的 PDF。
+
+全局搜索和 MCP 的 `search_notes` 可查找摘录与高亮文字，`list_backlinks` 可查询引用来源。PDF 全文查找在阅读器内完成。
 
 ## 启动网页端
 
@@ -95,6 +107,8 @@ default_tools_approval_mode = "prompt"
 
 ```text
 src/main.tsx       应用入口和编辑器
+src/PdfView.tsx    PDF 阅读、高亮与引用
+src-tauri/src/pdf.rs  项目 PDF 副本读写
 src/Canvas.tsx     无限画布
 src/graph.ts       画布数据和关系图谱
 src/Circuit.tsx    电路元件
@@ -117,4 +131,4 @@ npm run desktop:build
 
 ## 许可
 
-MIT License。第三方依赖按各自许可证使用。
+MIT License。PDF 渲染使用 [Mozilla PDF.js](https://github.com/mozilla/pdf.js)（Apache-2.0），字体等第三方资源按各自许可证使用。

@@ -1,3 +1,4 @@
+import {savePdf,loadPdf,validPdf,type Pdf} from './pdf'
 import {parseDiagram,type Diagram} from './archify'
 import {remapLinks} from './knowledge'
 import { createStore, del, delMany, get, promisifyRequest, setMany, values } from 'idb-keyval'
@@ -23,6 +24,7 @@ export type Note = {
   folded?:string[]
   board?:Board
   diagram?:Diagram
+  pdf?:Pdf
 }
 
 export function createNote(folder:string, title='', body:PartialBlock[]=[{type:'paragraph'}]):Note {
@@ -89,7 +91,10 @@ export async function loadNotes(){
           const diskNote=workspaceById.get(localNote.id)
           resolved.set(localNote.id,diskNote&&diskNote.updated>localNote.updated?{...diskNote,folder}:localNote)
         }
-        for(const note of resolved.values())await writeWorkspaceNote(path,note)
+        for(const note of resolved.values()){
+          if(note.pdf&&!workspaceById.has(note.id))await savePdf(await loadPdf(note.pdf.hash),path)
+          await writeWorkspaceNote(path,note)
+        }
         const readBackNotes=await readWorkspaceNotes(path)
         for(const note of resolved.values()){
           const readBack=readBackNotes.find(item=>item.id===note.id)
@@ -123,6 +128,10 @@ export async function readNote(id:string){
 }
 async function saveOne(next:Note,before?:Note){
   const path=typeof window!=='undefined'&&'__TAURI_INTERNALS__' in window?projectPaths()[next.folder]:undefined
+  if(next.pdf&&before&&before.folder!==next.folder&&'__TAURI_INTERNALS__' in window){
+    const from=projectPaths()[before.folder]
+    if(from!==path)await savePdf(await loadPdf(next.pdf.hash,from),path)
+  }
   if(path){
     const disk=await readWorkspaceNote(path,next.id)
     const result=mergeNote(disk,before,next)
@@ -210,6 +219,7 @@ export function parseBackup(json:string):Note[]{
     if(n.pinnedAt!==undefined&&(!Number.isSafeInteger(n.pinnedAt)||n.pinnedAt<0))throw Error()
     if(n.tags!==undefined&&typeof n.tags!=='string')throw Error()
     if(n.base&&(n.board||!validBase(n.base)))throw Error()
+    if(n.pdf!==undefined&&(n.base||n.board||n.diagram||!validPdf(n.pdf)))throw Error()
     if(n.diagram!==undefined){
       if(n.base||n.board||!n.diagram||typeof n.diagram.name!=='string'||typeof n.diagram.html!=='string')throw Error()
       n.diagram=parseDiagram(n.diagram.name,n.diagram.html).diagram

@@ -1,5 +1,5 @@
 import {useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react'
-import {CornerDownLeft,ListTree,FileCode2,Plus,Search} from 'lucide-react'
+import {BookOpen,CornerDownLeft,ListTree,FileCode2,Plus,Search} from 'lucide-react'
 import {search,type Page} from './knowledge'
 import {pageIcon,type Go} from './Navigation'
 import './split.css'
@@ -61,8 +61,8 @@ export function Divider(){
     }}/>
 }
 
-export function SideStart({pages,leftId,go,create,diagram,outline,cancel}:{
-  pages:Page[],leftId?:string,go:Go,create:()=>void,diagram:()=>void,outline:()=>void,cancel:()=>void
+export function SideStart({pages,leftId,go,create,diagram,pdf,outline,cancel}:{
+  pages:Page[],leftId?:string,go:Go,create:()=>void,diagram:()=>void,pdf:()=>void,outline:()=>void,cancel:()=>void
 }){
   const [query,type]=useState('')
   const [index,choose]=useState(0)
@@ -94,6 +94,7 @@ export function SideStart({pages,leftId,go,create,diagram,outline,cancel}:{
     </div>
     {!query&&<div className="side-shortcuts">
       <button onClick={create}><Plus/>新建笔记</button>
+      <button onClick={pdf}><BookOpen/>打开 PDF</button>
       <button onClick={diagram} title="导入本地网页或 Archify 架构图"><FileCode2/>打开 HTML</button>
       <button onClick={outline} disabled={!leftId}><ListTree/>目录与反向链接</button>
     </div>}

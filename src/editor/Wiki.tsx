@@ -3,11 +3,11 @@ import {useLayoutEffect,useRef,useState} from 'react'
 import type {BlockNoteEditor} from '@blocknote/core'
 import {Plugin,PluginKey,TextSelection} from '@tiptap/pm/state'
 import {Decoration,DecorationSet} from '@tiptap/pm/view'
-import {prefix,type Page} from '../knowledge'
+import {prefix,sourceLink,type Anchor,type Page} from '../knowledge'
 
 const key=new PluginKey('wiki')
 type Suggestion={x:number,y:number,query:string,start:number,end:number}
-type Props={editor:BlockNoteEditor,pages:Page[],open:(page:Page)=>void,create:(title:string)=>Page}
+type Props={editor:BlockNoteEditor,pages:Page[],open:(page:Page,at?:Anchor)=>void,create:(title:string)=>Page}
 export function Wiki(props:Props){
   const {editor,pages}=props
   const live=useRef(props)
@@ -70,8 +70,9 @@ export function Wiki(props:Props){
           if(!node.isText)return
           const href=node.marks.find(m=>m.type.name==='link')?.attrs.href
           if(!href?.startsWith(prefix))return
-          const page=live.current.pages.find(p=>p.note.id===href.slice(prefix.length))
-          const label=page?'[['+page.title+']]':'已移入回收站或缺失'
+          const {id,boxes}=sourceLink(href)
+          const page=live.current.pages.find(p=>p.note.id===id)
+          const label=page?boxes?page.title+(node.text?.match(/ · 第 [0-9–]+ 页$/)?.[0]||''):'[['+page.title+']]':'已移入回收站或缺失'
           marks.push(Decoration.inline(pos,pos+node.nodeSize,{class:'wiki'+(page?'':' missing')+(label===node.text?'':' renamed'),'data-label':label}))
         })
         return DecorationSet.create(state.doc,marks)
@@ -83,8 +84,9 @@ export function Wiki(props:Props){
       if(!href?.startsWith(prefix))return
       e.preventDefault()
       e.stopImmediatePropagation()
-      const page=live.current.pages.find(p=>p.note.id===href.slice(prefix.length))
-      if(page)live.current.open(page)
+      const {id,boxes}=sourceLink(href)
+      const page=live.current.pages.find(p=>p.note.id===id)
+      if(page)live.current.open(page,boxes?{pdf:boxes}:undefined)
     }
     const dismiss=()=>show(undefined)
     view.dom.addEventListener('click',follow,true)

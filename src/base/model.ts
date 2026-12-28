@@ -59,8 +59,8 @@ export function validBase(c:BaseConfig){
     new Set(list.map(v=>v.id)).size===list.length&&list.some(v=>v.id===c.active)
 }
 
-export const kindOf=(n:Note)=>n.diagram?.kind==='web'?'网页':n.diagram?'架构图':n.base?'Base':n.board?'画布':'笔记'
-export const titleOf=(n:Note)=>n.title.trim()||(n.diagram?'未命名'+kindOf(n):n.board?'未命名画布':n.base?'未命名 Base':'无标题笔记')
+export const kindOf=(n:Note)=>n.pdf?'PDF':n.diagram?.kind==='web'?'网页':n.diagram?'架构图':n.base?'Base':n.board?'画布':'笔记'
+export const titleOf=(n:Note)=>n.title.trim()||(n.diagram||n.pdf?'未命名'+kindOf(n):n.board?'未命名画布':n.base?'未命名 Base':'无标题笔记')
 export type Entry={id:string,name:string,note:Note,kind:string,attachment:boolean}
 export function indexEntries(notes:Note[]){
   const result:Entry[]=[]
