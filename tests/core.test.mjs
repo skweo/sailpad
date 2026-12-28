@@ -98,8 +98,15 @@ test('local service opens the chosen directory and keeps backup files distinct',
   assert.deepEqual(await (await post('mcp',{kind:'read'})).json(),{format:'note-one/1',notes:backup.notes})
   const command=await (await post('mcp',{kind:'command',op:'append_block',args:{id:'n',content:'x'}})).json()
   assert.equal(typeof command.id,'string')
+  assert.equal(command.receipts,true)
+  const receipt=()=>post('mcp',{kind:'receipt',id:command.id}).then(r=>r.json())
+  assert.deepEqual(await receipt(),{pending:true})
   assert.deepEqual((await (await post('mcp',{kind:'poll'})).json()).commands[0],{id:command.id,op:'append_block',args:{id:'n',content:'x'}})
   assert.deepEqual((await (await post('mcp',{kind:'poll'})).json()).commands,[])
+  assert.deepEqual(await receipt(),{pending:true})
+  const ack={kind:'ack',id:command.id,saved:true}
+  await post('mcp',ack)
+  assert.deepEqual(await receipt(),ack)
 })
 
 test('Base preserves legacy filters and independent views through a JSON round trip',()=>{

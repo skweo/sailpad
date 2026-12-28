@@ -50,11 +50,12 @@ function parseWorkspaceNote(raw:string):Note|undefined{
     const bodyStart=content.indexOf('\n\n',content.indexOf(heading?.[0]||'',match[0].length))
     const markdown=bodyStart>=0?content.slice(bodyStart+2).trimEnd():''
     let note=stored.note
-    const title=heading?.[1]?.trim()||note.title
-    if(markdown!==stored.markdown||title!==note.title){
+    const shown=heading?.[1]?.trim()
+    const title=shown&&shown!==safeTitle(note.title)?shown:note.title
+    if(markdown!==stored.markdown.replace(/\r\n?/g,'\n').trimEnd()){
       const body=markdown?editor.tryParseMarkdownToBlocks(markdown):[{type:'paragraph'} as const]
       note={...note,title,body,updated:Date.now()}
-    }
+    }else if(title!==note.title)note={...note,title,updated:Date.now()}
     return note
   }catch{return undefined}
 }

@@ -85,7 +85,11 @@ function formulaMarkdownFromPaste(text:string,language=''){
   return `$$${source}$$`
 }
 
-function Sheet({note,patch,api,focusTitle,theme,pages,go,jump,create}:{pages:Page[],go:Go,jump?:Jump,create:(title:string)=>Page,theme:Theme,note:Note,patch:(p:Partial<Note>)=>void,api:React.RefObject<BlockNoteEditor|null>,focusTitle:boolean}){
+type OpenSheet={id:string,editor:BlockNoteEditor,base:Note['body'],applying:boolean}
+type MCPCommand={id:string,op:string,args:Record<string,unknown>,expectedUpdated?:number}
+type ListenerStatus={port:number,error?:string|null}
+
+function Sheet({note,patch,api,focusTitle,theme,pages,go,jump,create}:{pages:Page[],go:Go,jump?:Jump,create:(title:string)=>Page,theme:Theme,note:Note,patch:(p:Partial<Note>,source?:OpenSheet)=>void,api:React.RefObject<OpenSheet|null>,focusTitle:boolean}){
   const editor=useCreateBlockNote({initialContent:note.body,schema,extensions:[highlight],uploadFile,
     pasteHandler:({event,editor,defaultPasteHandler})=>{
       const text=event.clipboardData?.getData('text/plain')||''
@@ -102,10 +106,11 @@ function Sheet({note,patch,api,focusTitle,theme,pages,go,jump,create}:{pages:Pag
     dictionary:{...zh,slash_menu:{...zh.slash_menu,divider:{...zh.slash_menu.divider,
       title:'分割线',subtext:'插入水平分割线',aliases:[...zh.slash_menu.divider.aliases,'分隔线','分割线','水平线','---']}}}})
   useMath(editor)
-  const expand=useFolding(editor,note.folded||[],folded=>patch({folded,body:editor.document}))
+  const expand=useFolding(editor,note.folded||[],folded=>patch({folded}))
   useJump(editor,jump,expand)
-  useEffect(()=>{
-    api.current=editor
+  const sheet=useRef<OpenSheet>({id:note.id,editor,base:note.body,applying:false})
+  useLayoutEffect(()=>{
+    api.current=sheet.current
     return ()=>{api.current=null}
   },[editor,api])
   useEffect(()=>{
@@ -145,7 +150,9 @@ function Sheet({note,patch,api,focusTitle,theme,pages,go,jump,create}:{pages:Pag
         }
       }}/>
     <div className="meta"><span className="timestamp"><Clock3 size={15}/>最后编辑于 {time(note)} ·</span><BookOpen size={15}/>{note.folder}</div>
-    <BlockNoteView sideMenu={false} slashMenu={false} editor={editor} theme={theme} formattingToolbar={false} emojiPicker={false} onChange={()=>patch({body:editor.document})}>
+    <BlockNoteView sideMenu={false} slashMenu={false} editor={editor} theme={theme} formattingToolbar={false} emojiPicker={false} onChange={()=>{
+      if(!sheet.current.applying&&api.current===sheet.current)patch({body:editor.document},sheet.current)
+    }}>
       <BlockControls expand={expand}/>
       <InsertMenu expand={expand}/>
       <EmojiMenu/>
@@ -393,6 +400,8 @@ function App({initial}:{initial:Note[]}){
   }
   const [expanded,setExpanded]=useState([current?.folder])
   const [selectedFolder,setSelectedFolder]=useState(()=>current?.folder||folders[0]||'')
+  const mcpFolder=useRef(selectedFolder)
+  mcpFolder.current=selectedFolder
   const [contextMenu,setContextMenu]=useState<ContextMenuState|null>(null)
   const [renameProject,setRenameProject]=useState<string|null>(null)
   const [renameDraft,setRenameDraft]=useState('')
@@ -424,7 +433,7 @@ function App({initial}:{initial:Note[]}){
     })
     return ()=>cancelAnimationFrame(frame)
   },[id,revision])
-  const unsaved=useRef(new Map<string,Note|undefined>())
+  const unsaved=useRef(new Set<string>())
   const pending=useRef(0)
   const backupTimer=useRef<number|undefined>(undefined)
   const backupInFlight=useRef(false)
@@ -458,7 +467,12 @@ function App({initial}:{initial:Note[]}){
     bus.onmessage=e=>{if(typeof e.data==='string')void sync(e.data)}
     return ()=>bus.close()
   },[])
-  const api=useRef<BlockNoteEditor|null>(null)
+  const api=useRef<OpenSheet|null>(null)
+  const deferredCommands=useRef<MCPCommand[]>([])
+  const [listener,setListener]=useState<ListenerStatus>()
+  const listenerError=useRef('')
+  const lastPublished=useRef<Note[]>([])
+  const publishing=useRef(Promise.resolve())
   const boardActions=useRef<{undo:()=>void,redo:()=>void}|null>(null)
   const file=useRef<HTMLInputElement>(null)
   const newId=useRef('')
@@ -501,8 +515,13 @@ function App({initial}:{initial:Note[]}){
     window.clearTimeout(backupTimer.current)
     backupTimer.current=window.setTimeout(()=>void autoBackup(),1800)
   }
-  async function publishMCPState(){
-    try{await mcp({kind:'state',format:'note-one/1',notes:live.current})}catch{}
+  function publishMCPState(){
+    publishing.current=publishing.current.then(async()=>{
+      const notes=live.current
+      await mcp({kind:'state',format:'note-one/1',notes})
+      lastPublished.current=notes
+    }).catch(()=>notify('MCP 笔记状态同步失败'))
+    return publishing.current
   }
   function scheduleMCPState(){
     window.clearTimeout(mcpTimer.current)
@@ -511,7 +530,7 @@ function App({initial}:{initial:Note[]}){
   function blockFromMCP(args:Record<string,unknown>){
     const type=typeof args.type==='string'?args.type:'paragraph'
     const content=typeof args.content==='string'?args.content:''
-    const block:Record<string,unknown>={type,content}
+    const block:Record<string,unknown>={id:crypto.randomUUID(),type,content}
     if(type==='heading')block.props={level:args.level===1||args.level===3?args.level:2}
     if(type==='codeBlock')block.props={language:typeof args.language==='string'?args.language:'text'}
     if(type==='checkListItem')block.props={checked:Boolean(args.checked)}
@@ -521,65 +540,100 @@ function App({initial}:{initial:Note[]}){
     if(typeof value!=='string')return undefined
     return live.current.find(n=>n.id===value)||live.current.find(n=>titleOf(n)===value)
   }
-  async function applyMCPCommand(command:{op:string,args:Record<string,unknown>}){
+  // A second command or keystroke may arrive before React renders the first.
+  // Update the mounted editor and its body reference together in one turn.
+  function writeBody(note:Note,body:Note['body'],append=false){
+    const sheet=api.current
+    if(sheet?.id===note.id){
+      if(sheet.base!==note.body)throw Error('编辑器正在同步，请稍后重试')
+      const {editor}=sheet
+      sheet.applying=true
+      try{
+        editor.transact(tr=>{
+          tr.setMeta('addToHistory',false)
+          const current=editor.document
+          if(append)editor.insertBlocks(body,current[current.length-1],'after')
+          else editor.replaceBlocks(current,body)
+        })
+        body=sheet.base=editor.document
+      }finally{sheet.applying=false}
+    }else if(append)body=[...note.body,...body]
+    return storeNote({...note,body,updated:Date.now()})
+  }
+  function applyMCPCommand(command:MCPCommand):Promise<boolean>{
     const args=command.args||{}
     if(command.op==='create_note'){
-      const n=createNote(typeof args.folder==='string'&&args.folder.trim()?args.folder:(selectedFolder||'我的项目'),typeof args.title==='string'?args.title:'')
+      const n=createNote(typeof args.folder==='string'&&args.folder.trim()?args.folder:(mcpFolder.current||'我的项目'),typeof args.title==='string'?args.title:'')
       if(typeof args.content==='string'&&args.content)n.body=[blockFromMCP(args) as never]
-      storeNote(n)
-      return
+      return storeNote(n)
     }
     const note=noteByIdOrTitle(args.id??args.title)
     if(!note)throw Error('找不到指定笔记')
-    if(command.op==='read_note')return
     if(command.op==='update_note'){
+      const published=lastPublished.current.find(n=>n.id===note.id)
+      if((command.expectedUpdated!==undefined&&command.expectedUpdated!==note.updated)||
+        unsaved.current.has(note.id)||(typeof args.content==='string'&&published?.body!==note.body)||
+        (typeof args.title==='string'&&published?.title!==note.title))throw Error('笔记有尚未同步的修改，已取消替换。请重新读取后再试。')
       const next={...note,updated:Date.now()}
       if(typeof args.title==='string')next.title=args.title
-      if(typeof args.content==='string')next.body=[blockFromMCP(args) as never]
-      storeNote(next)
-      return
+      if(typeof args.content==='string')return writeBody(next,[blockFromMCP(args) as never])
+      return storeNote(next)
     }
-    if(command.op==='append_block'){
-      storeNote({...note,body:[...note.body,blockFromMCP(args) as never],updated:Date.now()})
-      return
-    }
+    if(command.op==='append_block')return writeBody(note,[blockFromMCP(args) as never],true)
     if(command.op==='move_block'){
       const from=Number(args.fromIndex),to=Number(args.toIndex)
       if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=note.body.length||to>=note.body.length)throw Error('区块索引超出范围')
       const body=[...note.body]
       const [moved]=body.splice(from,1)
       body.splice(to,0,moved)
-      storeNote({...note,body,updated:Date.now()})
-      return
+      return writeBody(note,body)
     }
     if(command.op==='link_notes'){
       const target=noteByIdOrTitle(args.targetId??args.targetTitle)
       if(!target)throw Error('找不到要链接的目标笔记')
-      const sourceHas=passages(note).some(part=>part.links.includes(target.id))
-      const targetHas=note.id===target.id||passages(target).some(part=>part.links.includes(note.id))
-      if(!sourceHas)storeNote({...note,body:[...note.body,wikiLinkBlock(target.id,titleOf(target)) as never],updated:Date.now()})
-      if(!targetHas)storeNote({...target,body:[...target.body,wikiLinkBlock(note.id,titleOf(note)) as never],updated:Date.now()})
-      return
+      const writes:Promise<boolean>[]=[]
+      const link=(from:Note,to:Note)=>writeBody(from,[{id:crypto.randomUUID(),...wikiLinkBlock(to.id,titleOf(to))} as never],true)
+      if(!passages(note).some(part=>part.links.includes(target.id)))writes.push(link(note,target))
+      if(note.id!==target.id&&!passages(target).some(part=>part.links.includes(note.id)))writes.push(link(target,note))
+      return Promise.all(writes).then(results=>results.every(Boolean))
     }
-    if(command.op==='delete_note'){
-      storeNote({...note,trash:true,updated:Date.now()})
-      return
-    }
-    if(command.op==='restore_note'){
-      storeNote({...note,trash:false,updated:Date.now()})
-      return
+    if(command.op==='delete_note'||command.op==='restore_note'){
+      return storeNote({...note,trash:command.op==='delete_note',updated:Date.now()})
     }
     throw Error('不支持的 MCP 操作')
   }
   async function pollMCPCommands(){
-    if(mcpPollBusy.current)return
+    if(mcpPollBusy.current||api.current?.editor.prosemirrorView.composing)return
     mcpPollBusy.current=true
     try{
-      const result=await mcp({kind:'poll'}) as {commands?:{op:string,args:Record<string,unknown>}[]}
-      for(const command of result.commands||[]){
-        try{await applyMCPCommand(command)}catch(e){notify(e instanceof Error?e.message:'MCP 操作失败')}
+      const result=await mcp({kind:'poll'}) as {commands?:MCPCommand[],listener?:ListenerStatus}
+      const status=result.listener
+      if(status)setListener(old=>old?.port===status.port&&old.error===status.error?old:status)
+      const warning=status?.error?'MCP 端口 '+status.port+' 未能监听，正在重试。'+status.error:''
+      if(warning!==listenerError.current){
+        listenerError.current=warning
+        notify(warning||'MCP 连接已恢复')
       }
-    }catch{}finally{mcpPollBusy.current=false}
+      deferredCommands.current.push(...result.commands||[])
+      if(!deferredCommands.current.length||api.current?.editor.prosemirrorView.composing)return
+      const receipts=await Promise.all(deferredCommands.current.splice(0).map(async command=>{
+        try{
+          const saved=await applyMCPCommand(command)
+          if(!saved)throw Error('笔记未能正常保存，请检查工作区和冲突副本')
+          return {id:command.id,saved}
+        }catch(e){
+          const error=e instanceof Error?e.message:'MCP 操作失败'
+          notify(error)
+          return {id:command.id,saved:false,error}
+        }
+      }))
+      window.clearTimeout(mcpTimer.current)
+      await publishMCPState()
+      await Promise.all(receipts.map(receipt=>mcp({kind:'ack',...receipt})))
+    }catch{
+      if(!listenerError.current)notify('MCP 桥接通信失败，正在重试')
+      listenerError.current='unavailable'
+    }finally{mcpPollBusy.current=false}
   }
   function show(which:Modal){
     setQuery('')
@@ -605,13 +659,12 @@ function App({initial}:{initial:Note[]}){
   }
   function storeNote(n:Note){
     const previous=live.current.find(x=>x.id===n.id)
-    if(!unsaved.current.has(n.id))unsaved.current.set(n.id,previous)
+    unsaved.current.add(n.id)
     replace(n)
     scheduleAutoBackup()
     pending.current++
     setSaving(true)
-    const before=errors.current.has(n.id)?unsaved.current.get(n.id):previous
-    save(n,before).then(({note,copy})=>{
+    return save(n,previous).then(({note,copy})=>{
       channel.current?.postMessage(n.id)
       if(copy){
         replace(copy)
@@ -630,14 +683,25 @@ function App({initial}:{initial:Note[]}){
         }
         if(currentId.current===n.id)setStale(false)
       }
-    },()=>errors.current.add(n.id)).finally(()=>{
+      return !copy
+    },()=>{errors.current.add(n.id);return false}).finally(()=>{
       setFailed(errors.current.size>0)
       if(--pending.current===0)setSaving(false)
     })
   }
-  function patch(p:Partial<Note>){
+  function patch(p:Partial<Note>,source?:OpenSheet){
     const latest=live.current.find(n=>n.id===id)
-    if(latest)storeNote({...latest,...p,updated:Date.now()})
+    if(!latest)return
+    if(source&&p.body){
+      if(source.base!==latest.body){
+        storeNote({...latest,id:crypto.randomUUID(),title:titleOf(latest)+'（编辑副本）',body:p.body,updated:Date.now()})
+        notify('正文已更新，本次输入已保留在编辑副本中')
+        refresh(v=>v+1)
+        return
+      }
+      source.base=p.body
+    }
+    storeNote({...latest,...p,updated:Date.now()})
   }
   function add(folder=selectedFolder||current?.folder||folders[0]||'我的项目',board=false,base=false,favorite=false){
     const n=createNote(folder)
@@ -691,6 +755,23 @@ function App({initial}:{initial:Note[]}){
     return ()=>window.clearInterval(timer)
   },[])
   useEffect(()=>{
+    if(!desktop)return
+    const stop=getCurrentWindow().onCloseRequested(async event=>{
+      const deadline=Date.now()+3000
+      while((pending.current||deferredCommands.current.length||mcpPollBusy.current)&&Date.now()<deadline){
+        await new Promise(resolve=>window.setTimeout(resolve,50))
+      }
+      if(pending.current||deferredCommands.current.length||mcpPollBusy.current){
+        event.preventDefault()
+        notify('正在保存笔记，请稍后再关闭')
+      }else if(errors.current.size&&!window.confirm('仍有笔记保存失败。建议取消并导出备份。确定放弃未保存的修改并退出吗？')){
+        event.preventDefault()
+        show('备份与导入')
+      }
+    })
+    return ()=>{void stop.then(unlisten=>unlisten())}
+  },[desktop])
+  useEffect(()=>{
     function outside(e:PointerEvent){
       if(!popup.current?.contains(e.target as Node))setMenu(false)
       if(!(e.target as Element)?.closest?.('.context-menu'))setContextMenu(null)
@@ -723,7 +804,7 @@ function App({initial}:{initial:Note[]}){
       }
     }
     function leave(e:BeforeUnloadEvent){
-      if(pending.current||errors.current.size){
+      if(pending.current||errors.current.size||deferredCommands.current.length){
         void autoBackup()
         e.preventDefault()
         e.returnValue=true
@@ -747,8 +828,8 @@ function App({initial}:{initial:Note[]}){
   const toggleSidebar=()=>setHidden(old=>!old)
   const toggleTheme=()=>settings.update('theme',theme==='light'?2:1)
   const toggleOutline=()=>{localStorage.setItem('outline',outline?'closed':'open');setOutline(!outline)}
-  const undo=()=>(current?.board?boardActions:api).current?.undo()
-  const redo=()=>(current?.board?boardActions:api).current?.redo()
+  const undo=()=>(current?.board?boardActions.current:api.current?.editor)?.undo()
+  const redo=()=>(current?.board?boardActions.current:api.current?.editor)?.redo()
   const themeLabel=theme==='dark'?'切换到亮色主题':'切换到暗色主题'
   const outlineLabel=outline?'隐藏目录与反向链接':'显示目录与反向链接'
   return <div className={'app '+theme+' '+settings.classes+(desktop?' desktop':'')+(current?.board?' drawing':'')+(hidden?' compact':'')}>
@@ -857,7 +938,7 @@ function App({initial}:{initial:Note[]}){
                 download(titleOf(current)+'.json',JSON.stringify({format:'note-one/1',notes:[current,...active.filter(n=>links.has(n.id))]}))
                 setMenu(false)
               }}><Download/>导出画布与引用笔记</button>:<button role="menuitem" onClick={()=>{
-                download(titleOf(current)+'.md','# '+titleOf(current)+'\n\n'+api.current?.blocksToMarkdownLossy())
+                download(titleOf(current)+'.md','# '+titleOf(current)+'\n\n'+api.current?.editor.blocksToMarkdownLossy())
                 setMenu(false)
               }}><Download/>导出 Markdown</button>}
               <button role="menuitem" className="error" onClick={()=>{trash(current.id);setMenu(false)}}><Trash2/>移入回收站</button>
@@ -899,6 +980,7 @@ function App({initial}:{initial:Note[]}){
           {!notes.some(note=>note.trash)&&<p>回收站是空的</p>}
         </>} transfer={<>
           <p>{desktop?'已设置工作区的项目笔记保存在对应文件夹中。JSON 备份包含全部笔记和回收站内容。':'笔记保存在当前浏览器。清理网站数据或更换电脑前，请先导出备份。备份包含全部笔记和回收站内容。'}</p>
+          {desktop&&listener&&<div className="pref-row"><div>MCP · 127.0.0.1:{listener.port}<p>{listener.error?'正在重试 · '+listener.error:'正在监听'}</p></div></div>}
           {desktop&&<div className="backup-location"><span>自动备份位置</span><small title={backupPath}>{backupPath||'正在读取默认目录…'}</small><button onClick={()=>void chooseBackupDirectory()}><FolderOpen/>更改位置</button></div>}
           <button className="new" onClick={()=>{download('Sailpad-'+Date.now()+'.json',JSON.stringify({format:'note-one/1',notes:live.current}));show(null)}}><Download/>导出全部笔记 (.json)</button>
           <button onClick={()=>file.current?.click()}><Upload/>导入备份为副本</button>

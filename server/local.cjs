@@ -59,6 +59,7 @@ function localAPI({address,directory=defaultBackupDirectory(),open=launch,
   pick=process.platform==='win32'?()=>windowsFolder():null}={}){
   let mcpState=null
   const mcpCommands=[]
+  const receipts=new Map()
   function isLocalAbsolute(value){
     return typeof value==='string'&&path.isAbsolute(value)&&!/^[\\/]{2}|[\x00-\x1f"]/.test(value)&&
       (process.platform!=='win32'||/^[a-z]:[\\/]/i.test(value))
@@ -104,10 +105,23 @@ function localAPI({address,directory=defaultBackupDirectory(),open=launch,
         }
         if(input?.kind==='command'){
           if(typeof input.op!=='string'||!input.op||!input.args||typeof input.args!=='object'||Array.isArray(input.args))return reply(400,{})
+          if(!mcpState)return reply(404,{error:'no-state'})
           const id=randomUUID()
-          mcpCommands.push({id,op:input.op,args:input.args})
-          return reply(202,{id})
+          const command={id,op:input.op,args:input.args}
+          if(input.op==='update_note'){
+            const note=mcpState.notes.find(n=>n.id===input.args.id)
+            if(!note)return reply(404,{error:'找不到指定笔记'})
+            command.expectedUpdated=note.updated
+          }
+          mcpCommands.push(command)
+          return reply(202,{id,receipts:true})
         }
+        if(input?.kind==='ack'){
+          if(receipts.size>=512)receipts.delete(receipts.keys().next().value)
+          receipts.set(input.id,input)
+          return reply(200,{ok:true})
+        }
+        if(input?.kind==='receipt')return reply(200,receipts.get(input.id)??{pending:true})
         if(input?.kind==='poll')return reply(200,{commands:mcpCommands.splice(0)})
         return reply(400,{})
       }

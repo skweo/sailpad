@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js'
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
+import {setTimeout as delay} from 'node:timers/promises'
 import * as z from 'zod/v4'
 
 const appUrl=(process.env.NOTE_ONE_URL||'http://127.0.0.1:5186').replace(/\/$/,'')
@@ -12,9 +13,9 @@ async function bridge(payload){
       'content-type':'application/json',
       'x-note-one':'desktop',
       origin:appUrl
-    },body:JSON.stringify(payload)})
+    },body:JSON.stringify(payload),signal:AbortSignal.timeout(8000)})
   }catch{
-    throw Error('无法连接 Sailpad。请先启动电脑端应用。')
+    throw Error('无法连接 Sailpad（'+appUrl+'）。请检查「设置 → 备份与导入」中的 MCP 监听状态。')
   }
   const data=await response.json().catch(()=>null)
   if(!response.ok){
@@ -34,7 +35,20 @@ const textOf=value=>{
 const titleOf=note=>note.title||'无标题笔记'
 const noteSummary=note=>({id:note.id,title:titleOf(note),folder:note.folder,updated:note.updated,trash:!!note.trash,tags:note.tags||''})
 async function state(){return bridge({kind:'read'})}
-async function queue(op,args){return bridge({kind:'command',op,args})}
+async function queue(op,args){
+  const {id,receipts}=await bridge({kind:'command',op,args})
+  if(!id)throw Error('桥接服务未返回命令编号，请核对笔记内容。')
+  if(!receipts)return {commandId:id,queued:true,saved:null,message:'旧版应用仅确认排队，请回读核对。'}
+  const deadline=Date.now()+12000
+  while(Date.now()<deadline){
+    await delay(200)
+    const receipt=await bridge({kind:'receipt',id}).catch(()=>null)
+    if(!receipt)break
+    if(receipt.saved===true)return {commandId:id,queued:false,saved:true}
+    if(receipt.saved===false)throw Error(receipt.error||'未能保存笔记')
+  }
+  return {commandId:id,queued:true,saved:null,message:'未收到保存回执。请先回读笔记，避免重复写入。'}
+}
 function result(value){return {content:[{type:'text',text:typeof value==='string'?value:JSON.stringify(value,null,2)}]}}
 function errorResult(error){return {content:[{type:'text',text:error instanceof Error?error.message:String(error)}],isError:true}}
 async function run(fn){try{return await fn()}catch(error){return errorResult(error)}}
@@ -76,7 +90,7 @@ server.registerTool('create_note',{
   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}
 },async(args)=>run(async()=>{
   const command=await queue('create_note',args)
-  return result({queued:true,commandId:command.id,title:args.title})
+  return result({...command,title:args.title})
 }))
 
 server.registerTool('update_note',{
@@ -86,7 +100,7 @@ server.registerTool('update_note',{
   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}
 },async(args)=>run(async()=>{
   const command=await queue('update_note',args)
-  return result({queued:true,commandId:command.id,id:args.id})
+  return result({...command,id:args.id})
 }))
 
 server.registerTool('append_block',{
@@ -96,7 +110,7 @@ server.registerTool('append_block',{
   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}
 },async(args)=>run(async()=>{
   const command=await queue('append_block',args)
-  return result({queued:true,commandId:command.id,id:args.id})
+  return result({...command,id:args.id})
 }))
 
 server.registerTool('move_block',{
@@ -106,7 +120,7 @@ server.registerTool('move_block',{
   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}
 },async(args)=>run(async()=>{
   const command=await queue('move_block',args)
-  return result({queued:true,commandId:command.id,id:args.id,fromIndex:args.fromIndex,toIndex:args.toIndex})
+  return result({...command,id:args.id,fromIndex:args.fromIndex,toIndex:args.toIndex})
 }))
 
 server.registerTool('link_notes',{
@@ -116,7 +130,7 @@ server.registerTool('link_notes',{
   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}
 },async({sourceId,targetId})=>run(async()=>{
   const command=await queue('link_notes',{id:sourceId,targetId})
-  return result({queued:true,commandId:command.id,sourceId,targetId})
+  return result({...command,sourceId,targetId})
 }))
 
 server.registerTool('list_backlinks',{
@@ -140,7 +154,7 @@ server.registerTool('delete_note',{
   annotations:{readOnlyHint:false,destructiveHint:true,openWorldHint:false}
 },async({id})=>run(async()=>{
   const command=await queue('delete_note',{id})
-  return result({queued:true,commandId:command.id,id})
+  return result({...command,id})
 }))
 
 server.registerTool('restore_note',{
@@ -150,7 +164,7 @@ server.registerTool('restore_note',{
   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}
 },async({id})=>run(async()=>{
   const command=await queue('restore_note',{id})
-  return result({queued:true,commandId:command.id,id})
+  return result({...command,id})
 }))
 
 async function main(){

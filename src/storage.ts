@@ -102,7 +102,7 @@ export async function loadNotes(){
   }
   const notes=[...merged.values()]
   const diskIds=new Set(verifiedIds)
-  await setMany(notes.filter(note=>!diskIds.has(note.id)).map(note=>[note.id,note] as [string,Note]))
+  await setMany(notes.filter(note=>!diskIds.has(note.id)).map(note=>[note.id,note] as [string,Note]),db)
   if(verifiedIds.length)await delMany(verifiedIds,db)
   return notes.sort((a,b)=>b.updated-a.updated)
 }
@@ -124,12 +124,12 @@ async function saveOne(next:Note,before?:Note){
   if(path){
     const disk=await readWorkspaceNote(path,next.id)
     const result=mergeNote(disk,before,next)
-    await writeWorkspaceNote(path,result.note)
-    await del(next.id,db)
     if(result.copy){
       await writeWorkspaceNote(path,result.copy)
       await del(result.copy.id,db)
     }
+    await writeWorkspaceNote(path,result.note)
+    await del(next.id,db)
     const oldPath=before?.folder?projectPaths()[before.folder]:undefined
     if(oldPath&&oldPath!==path)await removeWorkspaceNote(oldPath,next.id)
     return result
@@ -147,8 +147,21 @@ async function saveOne(next:Note,before?:Note){
   })
 }
 const saveQueues=new Map<string,Promise<unknown>>()
+// A queued metadata-only edit may depend on a body write that later fails.
+// Until a write succeeds, all deltas must start at the last durable version.
+const retryBases=new Map<string,Note|undefined>()
 export function save(next:Note,before?:Note){
-  const queued=(saveQueues.get(next.id)||Promise.resolve()).catch(()=>{}).then(()=>saveOne(next,before))
+  const queued=(saveQueues.get(next.id)||Promise.resolve()).catch(()=>{}).then(async()=>{
+    const base=retryBases.has(next.id)?retryBases.get(next.id):before
+    try{
+      const result=await saveOne(next,base)
+      retryBases.delete(next.id)
+      return result
+    }catch(error){
+      retryBases.set(next.id,base)
+      throw error
+    }
+  })
   saveQueues.set(next.id,queued)
   void queued.finally(()=>{if(saveQueues.get(next.id)===queued)saveQueues.delete(next.id)}).catch(()=>{})
   return queued

@@ -84,7 +84,9 @@ default_tools_approval_mode = "prompt"
 
 `search_notes`、`read_note`、`create_note`、`update_note`、`append_block`、`move_block`、`link_notes`、`list_backlinks`、`delete_note`、`restore_note`
 
-MCP 通过本机桥接工作，不上传笔记。
+在「设置 → 备份与导入」查看 MCP 监听状态。桌面版使用本机端口 5186，开发版使用 5187。绑定失败后每 3 秒重试。
+
+写入工具返回 `saved: true` 表示应用已保存。仅排队或超时时请先回读核对，避免重复追加。
 
 ## 项目结构
 
@@ -102,6 +104,8 @@ src-tauri/         Windows 桌面端
 ```
 
 ## 开发检查
+
+安装 Playwright 和 Chromium 后，运行 `npm run test:mcp-sync` 验证编辑器与 MCP 同步。可用 `PW_MODULE` 和 `PW_BROWSER` 指定本机路径。
 
 ```sh
 npm run build

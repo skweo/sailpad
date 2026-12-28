@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -7,6 +8,7 @@ use std::{
     process::Command,
     sync::{Arc, Mutex},
     thread,
+    time::Duration,
 };
 use tauri::State;
 
@@ -14,6 +16,8 @@ use tauri::State;
 struct BridgeState {
     mcp_state: Option<Value>,
     commands: Vec<Value>,
+    receipts: VecDeque<Value>,
+    listener: Value,
 }
 
 fn absolute_local_path(value: &str) -> Result<PathBuf, String> {
@@ -315,7 +319,6 @@ fn chrono_like_timestamp() -> String {
         .unwrap_or_else(|_| "backup".into())
 }
 
-#[tauri::command]
 fn apply_mcp_payload(payload: Value, state: &Mutex<BridgeState>) -> Result<Value, String> {
     let mut bridge = state.lock().map_err(|_| "MCP 状态锁定失败。".to_string())?;
     match payload.get("kind").and_then(Value::as_str).unwrap_or("") {
@@ -325,13 +328,40 @@ fn apply_mcp_payload(payload: Value, state: &Mutex<BridgeState>) -> Result<Value
         }
         "read" => bridge.mcp_state.clone().ok_or_else(|| "no-state".into()),
         "command" => {
+            let snapshot = bridge.mcp_state.as_ref().ok_or("no-state")?;
             let id = uuid::Uuid::new_v4().to_string();
-            bridge
-                .commands
-                .push(json!({"id":id,"op":payload.get("op"),"args":payload.get("args")}));
-            Ok(json!({"id":id,"queued":true}))
+            let mut command = json!({"id":id,"op":payload.get("op"),"args":payload.get("args")});
+            if payload["op"] == "update_note" {
+                let note = snapshot["notes"]
+                    .as_array()
+                    .and_then(|notes| {
+                        notes
+                            .iter()
+                            .find(|note| note["id"] == payload["args"]["id"])
+                    })
+                    .ok_or("找不到指定笔记")?;
+                command["expectedUpdated"] = note["updated"].clone();
+            }
+            bridge.commands.push(command);
+            Ok(json!({"id":id,"queued":true,"receipts":true}))
         }
-        "poll" => Ok(json!({"commands":std::mem::take(&mut bridge.commands)})),
+        "ack" => {
+            if bridge.receipts.len() >= 512 {
+                bridge.receipts.pop_front();
+            }
+            bridge.receipts.push_back(payload);
+            Ok(json!({"ok":true}))
+        }
+        "receipt" => Ok(bridge
+            .receipts
+            .iter()
+            .rev()
+            .find(|r| r["id"] == payload["id"])
+            .cloned()
+            .unwrap_or_else(|| json!({"pending":true}))),
+        "poll" => {
+            Ok(json!({"commands":std::mem::take(&mut bridge.commands),"listener":bridge.listener}))
+        }
         _ => Err("未知的 MCP 操作。".into()),
     }
 }
@@ -353,6 +383,8 @@ fn write_http_json(mut stream: TcpStream, status: &str, value: Value) {
 
 fn serve_mcp_http(stream: TcpStream, state: Arc<Mutex<BridgeState>>) {
     let mut stream = stream;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let mut headers = Vec::new();
     let mut byte = [0u8; 1];
     while headers.len() < 16 * 1024 {
@@ -393,6 +425,10 @@ fn serve_mcp_http(stream: TcpStream, state: Arc<Mutex<BridgeState>>) {
             return;
         }
     };
+    if !matches!(input["kind"].as_str(), Some("command" | "read" | "receipt")) {
+        write_http_json(stream, "403 Forbidden", json!({}));
+        return;
+    }
     match apply_mcp_payload(input, &state) {
         Ok(value) => write_http_json(stream, "200 OK", value),
         Err(error) if error == "no-state" => {
@@ -402,16 +438,32 @@ fn serve_mcp_http(stream: TcpStream, state: Arc<Mutex<BridgeState>>) {
     }
 }
 
+fn bind_mcp(state: &Mutex<BridgeState>, port: u16, delay: Duration) -> TcpListener {
+    loop {
+        let result = TcpListener::bind(("127.0.0.1", port));
+        if let Ok(mut bridge) = state.lock() {
+            bridge.listener =
+                json!({"port":port,"error":result.as_ref().err().map(|e|e.to_string())});
+        }
+        if let Ok(listener) = result {
+            return listener;
+        }
+        thread::sleep(delay);
+    }
+}
+
 fn start_mcp_http_bridge(state: Arc<Mutex<BridgeState>>) {
     let port = if cfg!(debug_assertions) { 5187 } else { 5186 };
     thread::spawn(move || {
-        let listener = match TcpListener::bind(("127.0.0.1", port)) {
-            Ok(listener) => listener,
-            Err(_) => return,
-        };
-        for stream in listener.incoming().flatten() {
-            let state = state.clone();
-            thread::spawn(move || serve_mcp_http(stream, state));
+        let listener = bind_mcp(&state, port, Duration::from_secs(3));
+        for connection in listener.incoming() {
+            match connection {
+                Ok(stream) => {
+                    let state = state.clone();
+                    let _ = thread::Builder::new().spawn(move || serve_mcp_http(stream, state));
+                }
+                Err(_) => thread::sleep(Duration::from_millis(100)),
+            }
         }
     });
 }
@@ -434,4 +486,73 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn occupied_port_recovers_and_http_waits_for_save_ack() {
+        let occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = occupied.local_addr().unwrap();
+        let state = Arc::new(Mutex::new(BridgeState::default()));
+        let worker = state.clone();
+        let binding =
+            thread::spawn(move || bind_mcp(&worker, addr.port(), Duration::from_millis(15)));
+        for _ in 0..100 {
+            if state.lock().unwrap().listener["error"].is_string() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(state.lock().unwrap().listener["error"].is_string());
+        drop(occupied);
+        let listener = binding.join().unwrap();
+        assert!(state.lock().unwrap().listener["error"].is_null());
+        let call = |payload: Value| {
+            let mut client = TcpStream::connect(addr).unwrap();
+            let body = payload.to_string();
+            write!(
+                client,
+                "POST /local/mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            serve_mcp_http(listener.accept().unwrap().0, state.clone());
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).unwrap();
+            serde_json::from_str::<Value>(reply.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+        let internal = |p| apply_mcp_payload(p, &state).unwrap();
+        internal(json!({"kind":"state","notes":[{"id":"a","updated":42}]}));
+        let command =
+            call(json!({"kind":"command","op":"update_note","args":{"id":"a","content":"sample"}}));
+        let id = &command["id"];
+        assert!(id.is_string());
+        let poll = internal(json!({"kind":"poll"}));
+        assert_eq!(poll["commands"][0]["expectedUpdated"], 42);
+        assert_eq!(&poll["commands"][0]["id"], id);
+        let request = json!({"kind":"receipt","id":id});
+        assert_eq!(call(request.clone())["pending"], true);
+        internal(json!({"kind":"ack","id":id,"saved":false,"error":"disk full"}));
+        assert_eq!(call(request)["saved"], false);
+    }
+
+    #[test]
+    fn repeated_workspace_writes_survive_reopening() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let root = std::env::temp_dir().join(format!("sailpad-test-{id}"));
+        fs::create_dir(&root).unwrap();
+        let mut content = String::from("<!-- sailpad-note:test -->\n\n# demo\n");
+        for i in 0..17 {
+            content.push_str(&format!("\nblock-{i}"));
+            write_project_note(&root, &json!({"id":id,"title":"demo","content":content})).unwrap();
+        }
+        let data = read_project_notes(&root).unwrap();
+        assert_eq!(data["files"].as_array().unwrap().len(), 1);
+        assert_eq!(data["files"][0]["content"], content);
+        delete_project_note(&root, &json!({"id":id})).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 }

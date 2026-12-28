@@ -1,6 +1,6 @@
 {
   "name": "sailpad",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Sailpad — Local-first desktop notes with a block editor, infinite canvas, database views and LaTeX",
   "license": "MIT",
   "repository": "github:skweo/sailpad",
@@ -18,7 +18,8 @@
     "mcp": "node mcp/server.mjs",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "test:mcp-sync": "npm run build && node tests/mcp-sync.mjs"
   },
   "keywords": [
     "note-taking",
