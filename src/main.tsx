@@ -94,7 +94,7 @@ function Sheet({note,patch,api,focusTitle,theme,pages,go,jump,create}:{pages:Pag
       const htmlLanguage=html.match(/language-([a-z0-9+#-]+)/i)?.[1]||''
       const language=customLanguage||htmlLanguage
       const markdown=formulaMarkdownFromPaste(text,language)
-      if(!markdown)return defaultPasteHandler()
+      if(!markdown)return defaultPasteHandler({prioritizeMarkdownOverHTML:false})
       event.preventDefault()
       editor.pasteMarkdown(markdown)
       return true

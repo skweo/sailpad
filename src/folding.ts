@@ -11,6 +11,16 @@ export function foldedSections(state:EditorState){
   return key.getState(state)?.sections??new Map<string,string[]>()
 }
 
+function headingHasContent(parent:Node,index:number,level:number){
+  for(let next=index+1;next<parent.childCount;next++){
+    const block=parent.child(next)
+    const first=block.firstChild
+    if(first?.type.name==='heading'&&Number(first.attrs.level)<=level)return false
+    return true
+  }
+  return false
+}
+
 export function useFolding(editor:BlockNoteEditor,initial:string[],save:(ids:string[])=>void){
   const closed=useRef(new Set(initial))
   const persist=useRef(save)
@@ -22,7 +32,9 @@ export function useFolding(editor:BlockNoteEditor,initial:string[],save:(ids:str
       function group(parent:Node,base:number){
         let hiddenUntil=Infinity
         let section:string[]=[]
+        let blockIndex=0
         parent.forEach((block,offset)=>{
+          const index=blockIndex++
           const pos=base+offset
           const first=block.firstChild
           if(!first)return
@@ -37,10 +49,12 @@ export function useFolding(editor:BlockNoteEditor,initial:string[],save:(ids:str
           const id=block.attrs.id
           const collapsed=closed.current.has(id)
           if(heading&&!first.attrs.isToggleable){
+            const hasContent=headingHasContent(parent,index,level)
             marks.push(Decoration.widget(pos+2,(view,getPos)=>{
               const button=document.createElement('button')
               button.type='button'
               button.className='fold-switch'
+              button.dataset.hasContent=String(hasContent)
               button.setAttribute('aria-expanded',String(!collapsed))
               button.title=collapsed?'展开章节':'折叠章节'
               button.setAttribute('aria-label',button.title)
@@ -58,7 +72,7 @@ export function useFolding(editor:BlockNoteEditor,initial:string[],save:(ids:str
                 persist.current([...closed.current])
               }
               return button
-            },{key:id+':'+collapsed,side:-1,stopEvent:()=>true,ignoreSelection:true}))
+            },{key:id+':'+collapsed+':'+hasContent,side:-1,stopEvent:()=>true,ignoreSelection:true}))
             if(collapsed){
               hiddenUntil=level
               section=[id]

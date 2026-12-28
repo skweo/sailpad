@@ -9,6 +9,7 @@
 .app.resizing-side .sidebar{transition:none}
 .app.resizing-side,.app.resizing-side *{cursor:col-resize!important;user-select:none!important}
 .resizing-side .side-resize::before{background:var(--accent)}
+.side-collapse-ready .side-resize::before{background:color-mix(in srgb,var(--accent) 64%,var(--fg))}
 
 /* Keep actions outside the page button so they never open the page. */
 .doc-row{display:flex;align-items:center;position:relative;border-radius:8px;min-width:0}

@@ -4,6 +4,7 @@ import './sidebar.css'
 
 const storageKey='note-one.sidebar.width'
 const minimum=220
+const collapseOverdrag=36
 const maximum=()=>Math.max(minimum,Math.min(560,Math.floor(window.innerWidth*0.45)))
 const clamp=(width:number)=>Math.max(minimum,Math.min(maximum(),Math.round(width)))
 
@@ -46,7 +47,7 @@ export function SidebarResize({collapse}:{collapse:()=>void}){
     if(!d)return
     drag.current=null
     if(d.moved)resize(d.start)
-    handle.current?.closest('.app')?.classList.remove('resizing-side')
+    handle.current?.closest('.app')?.classList.remove('resizing-side','side-collapse-ready')
     if(handle.current?.hasPointerCapture(d.id))handle.current.releasePointerCapture(d.id)
   }
   useEffect(()=>{
@@ -62,8 +63,11 @@ export function SidebarResize({collapse}:{collapse:()=>void}){
     if(d.id!==e.pointerId)return
     if(!d.moved&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<4)return
     d.moved=true
-    e.currentTarget.closest('.app')!.classList.add('resizing-side')
-    resize(d.start+e.clientX-d.x)
+    const app=e.currentTarget.closest('.app')!
+    const next=d.start+e.clientX-d.x
+    app.classList.add('resizing-side')
+    app.classList.toggle('side-collapse-ready',next<=minimum-collapseOverdrag)
+    resize(next)
   }
   return <div ref={handle} role="separator" aria-orientation="vertical" aria-label="调整左侧栏宽度"
     aria-valuemin={minimum} aria-valuemax={max} aria-valuenow={Math.min(max,Math.max(minimum,width))}
@@ -81,8 +85,11 @@ export function SidebarResize({collapse}:{collapse:()=>void}){
       if(!d||d.id!==e.pointerId)return
       move(e)
       drag.current=null
-      if(d.moved)resize(d.start+e.clientX-d.x,true)
-      e.currentTarget.closest('.app')!.classList.remove('resizing-side')
+      const next=d.start+e.clientX-d.x
+      const app=e.currentTarget.closest('.app')!
+      if(d.moved&&next<=minimum-collapseOverdrag)collapse()
+      else if(d.moved)resize(next,true)
+      app.classList.remove('resizing-side','side-collapse-ready')
       if(!d.moved)collapse()
     }}
     onLostPointerCapture={cancel} onPointerCancel={cancel}

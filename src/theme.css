@@ -7,7 +7,7 @@
 .dark .brand,.dark article input.title,.dark article .bn-block-content[data-content-type=heading]{color:var(--fg)}
 .dark button.new:hover{background:#3b8264}
 .dark .doc.active,.dark .doc.active:hover{background:var(--chip);color:var(--accent)}
-.dark .doc.active svg,.dark article .bn-block-content[data-content-type=toggleListItem],.dark .fold-switch:before,.dark header small svg{color:var(--accent)}
+.dark .doc.active svg,.dark article .bn-block-content[data-content-type=toggleListItem],.dark header small svg{color:var(--accent)}
 .dark .bn-editor .fold-switch:before{border-color:currentColor}
 .dark article .bn-container,.dark .bn-editor{--bn-colors-editor-background:var(--bg);--bn-colors-editor-text:var(--fg);background:var(--bg);color:var(--fg)}
 .dark button.error{color:#ffb3ac}

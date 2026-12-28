@@ -4,6 +4,7 @@ import {getDefaultReactSlashMenuItems,SuggestionMenuController,useBlockNoteEdito
 import {filterSuggestionItems,SuggestionMenu,SideMenuExtension} from '@blocknote/core/extensions'
 import {Decoration,DecorationSet} from '@tiptap/pm/view'
 import {Plugin,PluginKey,TextSelection} from '@tiptap/pm/state'
+import {removeBlankBeforeHeading} from './headingJoin'
 import {Link2,Plus,SquareSigma} from 'lucide-react'
 import {formula,tokens} from '../math/latex'
 
@@ -83,6 +84,11 @@ export function InsertMenu({expand}:{expand:(id:string)=>void}){
     }})
     editor._tiptapEditor.registerPlugin(hint)
     function enter(event:KeyboardEvent){
+        if((event.key==='Backspace'||event.key==='Delete')&&!event.isComposing&&!view.composing&&
+          !event.defaultPrevented&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey&&!menu.store.state?.show){
+          const tr=removeBlankBeforeHeading(view.state,event.key==='Backspace'?'backward':'forward')
+          if(tr){event.preventDefault();event.stopImmediatePropagation();view.dispatch(tr.scrollIntoView());return}
+        }
       if(event.key!=='Enter'||event.isComposing||event.keyCode===229||view.composing||event.defaultPrevented||
         event.ctrlKey||event.metaKey||event.altKey||menu.store.state?.show)return
       const start=view.state.selection.$from

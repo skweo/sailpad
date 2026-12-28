@@ -69,6 +69,7 @@ article .bn-container{--bn-font-family:inherit;--bn-colors-highlights-green-text
 article .bn-editor{padding:0;font-size:16px;line-height:1.85;font-family:inherit}
 article .bn-block-content{padding-block:5px}
 article .bn-block-content[data-content-type=heading]{margin-top:18px;font-size:21px;line-height:1.55;color:#222d27}
+article .bn-toggle-wrapper .bn-block-content[data-content-type=heading]{margin-top:0}
 article .bn-block-content[data-content-type=toggleListItem]{color:var(--ink);font-weight:550}
 article input[type=checkbox]{accent-color:var(--ink)}
 .bn-side-menu{padding-right:7px}
