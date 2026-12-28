@@ -214,8 +214,8 @@ export function BlockSelection({editor,expand}:{editor:BlockNoteEditor,expand:(i
     let drag:{x:number,y:number,sourceIds?:string[],content?:HTMLElement|null,started:boolean,drop?:DropPreview}|undefined
     let x=0,y=0,frame=0,lastTime=0,remainder=0
     function stop(){
+      if(drag)document.body.classList.remove('desktop-block-dragging')
       drag=undefined
-      document.body.classList.remove('desktop-block-dragging')
       rect.hidden=true
       rect.classList.remove('drop-line','drop-inside')
       cancelAnimationFrame(frame)
@@ -271,6 +271,7 @@ export function BlockSelection({editor,expand}:{editor:BlockNoteEditor,expand:(i
     function down(e:PointerEvent){
       if(!(e.target instanceof Element))return
       const el=e.target
+      if(!scroller.contains(el)){stop();mark([]);return}
       const handle=el.closest('.bn-side-menu-button')?.querySelector('[data-test="dragHandle"]')
       const handleId=handle?.getAttribute('data-side-menu-block-id')||undefined
       const handleDrag=!!handleId

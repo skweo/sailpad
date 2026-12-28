@@ -7,6 +7,7 @@
 ## 功能
 
 - 区块笔记、标题折叠、分割线、Emoji、标签页和全局搜索
+- 双栏编辑，按 `Ctrl + Alt + S` 切换右栏，按住 `Alt` 点击侧栏页面在右侧打开。支持跨栏拖动标签、目录与反向链接
 - 行内公式、段落公式和 LaTeX 渲染
 - C/C++、Python、MATLAB、HTML、Bash、Go、CSS、JSON、Markdown、R、Rust、PHP、PowerShell 等代码高亮
 - 无限画布，支持文字、图片、笔记引用、实体关系图谱、脑图和电路图

@@ -12,16 +12,22 @@ export type Jump=Anchor & {id:string}
 const icon=(n:Note)=>n.base?<Table2/>:n.board?<Workflow/>:<FileText/>
 
 type TabProps={
-  tabs:Note[],id?:string,go:Go,close:(n:Note)=>void,reorder:(from:string,to:string)=>void,
+  tabs:Note[],id?:string,go:Go,close:(n:Note)=>void,
   editing?:string,edit:(id?:string)=>void,rename:(title:string)=>void,
   onContextMenu?:(note:Note,x:number,y:number)=>void
 }
-export function Tabs({tabs,id,go,close,editing,edit,rename,reorder,onContextMenu}:TabProps){
+export function Tabs({tabs,id,go,close,editing,edit,rename,onContextMenu}:TabProps){
   const strip=useRef<HTMLDivElement>(null)
   const [dragging,setDragging]=useState<string>()
+  useEffect(()=>{if(dragging&&!tabs.some(n=>n.id===dragging))setDragging(undefined)},[dragging,tabs])
   useLayoutEffect(()=>{
     const el=strip.current!
+    el.style.setProperty('--strip-width',Math.max(0,tabs.length*167-3)+'px')
     const reveal=()=>{
+      // Fit a whole number of equal tabs, even when both groups share a narrow window.
+      const capacity=Math.max(1,Math.min(tabs.length,Math.floor((el.clientWidth+3)/109)))
+      const width=Math.min(164,(el.clientWidth+3)/capacity-3)
+      el.style.setProperty('--tab-width',Math.max(0,width)+'px')
       const tab=el.querySelector<HTMLElement>('.active')
       if(!tab)return
       // Use layout bounds, unaffected by the tab's entrance animation.
@@ -34,15 +40,13 @@ export function Tabs({tabs,id,go,close,editing,edit,rename,reorder,onContextMenu
     const observer=new ResizeObserver(reveal)
     observer.observe(el)
     return ()=>observer.disconnect()
-  },[id,tabs.findIndex(n=>n.id===id)])
+  },[id,tabs.length,tabs.findIndex(n=>n.id===id)])
   return <div className="page-tabs" role="tablist" aria-label="打开的页面" ref={strip}
     onWheel={e=>{if(!e.ctrlKey&&!e.shiftKey&&Math.abs(e.deltaY)>Math.abs(e.deltaX))e.currentTarget.scrollLeft+=e.deltaY}}>
-    {tabs.map(n=><div key={n.id} draggable={editing!==n.id} className={(n.id===id?'active ':'')+(dragging===n.id?'dragging':'')}
+    {tabs.map(n=><div key={n.id} data-tab-id={n.id} draggable={editing!==n.id} className={(n.id===id?'active ':'')+(dragging===n.id?'dragging':'')}
       onContextMenu={e=>{e.preventDefault();onContextMenu?.(n,e.clientX,e.clientY)}}
-      onDragStart={e=>{setDragging(n.id);e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',n.id)}}
+      onDragStart={e=>{setDragging(n.id);e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-sailpad-page',n.id)}}
       onDragEnd={()=>setDragging(undefined)}
-      onDragOver={e=>{e.preventDefault();e.dataTransfer.dropEffect='move'}}
-      onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');setDragging(undefined);if(from&&from!==n.id)reorder(from,n.id)}}
       onAuxClick={e=>{if(e.button===1)close(n)}}>
       {editing===n.id&&id===n.id?<input autoFocus aria-label={n.board?'画布标题':n.base?'Base 标题':'页面标题'}
         defaultValue={n.title} placeholder={titleOf(n)} onFocus={e=>e.currentTarget.select()}
@@ -110,13 +114,13 @@ export function useJump(editor:BlockNoteEditor,jump:Jump|undefined,expand:(id:st
   },[jump,editor,expand])
 }
 
-export function Outline({pages,note,go,close}:{pages:Page[],note:Note,go:Go,close:()=>void}){
+export function Outline({pages,note,go}:{pages:Page[],note:Note,go:Go}){
   const parts=passages(note)
   const headings=parts.filter(p=>p.level)
   const outgoing=new Set(parts.flatMap(p=>p.links))
   const incoming=pages.flatMap(page=>page.parts.filter(p=>p.links.includes(note.id)).map(part=>({page,part})))
   return <div className="outline">
-    <button className="dismiss" title="收起导航" onClick={close}><X/></button>
+    <div className="outline-name">{titleOf(note)}</div>
     {!note.board&&!note.base&&<>
       <h4><ListTree/>目录</h4>
       {!headings.length&&<p>添加标题后自动生成目录</p>}

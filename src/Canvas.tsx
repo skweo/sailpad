@@ -207,6 +207,7 @@ function Workspace({jump,theme,initial,save,notes,open,actions}:Props){
     active.current=true
     actions.current={undo:()=>history(true),redo:()=>history(false)}
     const keys=(e:KeyboardEvent)=>{
+      if(!wrap.current?.closest('[data-focused=true]'))return
       if(e.key==='Escape'&&document.querySelector('.emoji-canvas-picker')){
         e.preventDefault()
         setEmojiPicker(false)
@@ -256,6 +257,7 @@ function Workspace({jump,theme,initial,save,notes,open,actions}:Props){
   }
   useEffect(()=>{
     const paste=(e:ClipboardEvent)=>{
+      if(!wrap.current?.closest('[data-focused=true]'))return
       if(document.querySelector('[role=dialog]')||(e.target as HTMLElement).closest('input,textarea'))return
       const f=e.clipboardData?.files[0]
       if(f?.type.startsWith('image/')){e.preventDefault();imageFile(f)}

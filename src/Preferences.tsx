@@ -92,7 +92,7 @@ export function PreferencesDialog({initial,settings,close,folders,trash,transfer
       {page?.title==='本地文件夹'&&<><h2>目录与快捷方式</h2>{folders}</>}
       {page?.title==='备份与导入'&&<><h2>本机数据</h2>{transfer}</>}
       {page?.title==='回收站'&&<><h2>已删除的页面</h2>{trash}</>}
-      {page?.title==='快捷键'&&<><h2>常用操作</h2>{[['搜索笔记','Ctrl + K'],['新建笔记','Ctrl + Alt + N'],['打开设置','Ctrl + ,'],['撤销编辑','Ctrl + Z'],['插入区块','/'],['关闭设置','Esc']].map(([name,key])=>
+      {page?.title==='快捷键'&&<><h2>常用操作</h2>{[['搜索笔记','Ctrl + K'],['新建笔记','Ctrl + Alt + N'],['打开或收起右栏','Ctrl + Alt + S'],['在右侧打开','Alt + 点击侧栏页面'],['打开设置','Ctrl + ,'],['撤销编辑','Ctrl + Z'],['插入区块','/'],['关闭设置','Esc']].map(([name,key])=>
         <div key={key} className="pref-row">{name}<kbd>{key}</kbd></div>)}</>}
     </div></div>
     <button className="pref-close" aria-label="关闭设置" onClick={close}><X/></button>

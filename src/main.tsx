@@ -1,8 +1,10 @@
-import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
+import { useLayoutEffect, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import {Tabs,Outline,SearchDialog,TabPicker,pageOf,useJump,type Jump,type Go} from './Navigation'
 import {Wiki} from './editor/Wiki'
-import {passages,wikiLinkBlock,type Page} from './knowledge'
-import { ListTree,Workflow,Table2,Sun,Moon,Settings,Pin,PinOff,FolderCog,FolderOpen,Archive,FolderMinus, Pencil, Copy, ExternalLink } from 'lucide-react'
+import {passages,prefix,wikiLinkBlock,type Anchor as JumpAnchor,type Page} from './knowledge'
+import {opposite,usePanes,type Side} from './panes'
+import {Divider,PaneScroll,SideStart} from './SplitView'
+import { Maximize2,Minimize2,PanelRight,ArrowLeftToLine,ArrowRightToLine,ListTree,Workflow,Table2,Sun,Moon,Settings,Pin,PinOff,FolderCog,FolderOpen,Archive,FolderMinus, Pencil, Copy, ExternalLink } from 'lucide-react'
 import {PreferencesDialog,usePreferences} from './Preferences'
 import {ImportCSV} from './ImportCSV'
 import {Base} from './base/Base'
@@ -14,7 +16,7 @@ import { useFolding } from './folding'
 const Canvas=lazy(()=>import('./Canvas'))
 import { createRoot,type Root } from 'react-dom/client'
 import { BlockNoteView } from '@blocknote/mantine'
-import { FormattingToolbarController, useCreateBlockNote } from '@blocknote/react'
+import { LinkToolbar,LinkToolbarController,type LinkToolbarProps,FormattingToolbarController, useCreateBlockNote } from '@blocknote/react'
 import {schema,highlight} from './editor/code'
 import {BlockSelection} from './editor/BlockSelection'
 import {BlockControls,InsertMenu} from './editor/InsertMenu'
@@ -53,7 +55,7 @@ type SidebarOrder={folders:string[],notes:Record<string,string[]>,pinnedFolders:
 type ContextMenuState=
   | {kind:'project',folder:string,x:number,y:number}
   | {kind:'note',noteId:string,x:number,y:number,selectedText?:string}
-  | {kind:'tab',noteId:string,x:number,y:number}
+  | {kind:'tab',side:Side,noteId:string,x:number,y:number}
 const sidebarOrderKey='note-one.sidebar.order'
 function readSidebarOrder():SidebarOrder{
   try{
@@ -88,6 +90,10 @@ function formulaMarkdownFromPaste(text:string,language=''){
 type OpenSheet={id:string,editor:BlockNoteEditor,base:Note['body'],applying:boolean}
 type MCPCommand={id:string,op:string,args:Record<string,unknown>,expectedUpdated?:number}
 type ListenerStatus={port:number,error?:string|null}
+
+function ExternalLinkToolbar(props:LinkToolbarProps){
+  return props.url.startsWith(prefix)?null:<LinkToolbar {...props}/>
+}
 
 function Sheet({note,patch,api,focusTitle,theme,pages,go,jump,create}:{pages:Page[],go:Go,jump?:Jump,create:(title:string)=>Page,theme:Theme,note:Note,patch:(p:Partial<Note>,source?:OpenSheet)=>void,api:React.RefObject<OpenSheet|null>,focusTitle:boolean}){
   const editor=useCreateBlockNote({initialContent:note.body,schema,extensions:[highlight],uploadFile,
@@ -150,9 +156,10 @@ function Sheet({note,patch,api,focusTitle,theme,pages,go,jump,create}:{pages:Pag
         }
       }}/>
     <div className="meta"><span className="timestamp"><Clock3 size={15}/>最后编辑于 {time(note)} ·</span><BookOpen size={15}/>{note.folder}</div>
-    <BlockNoteView sideMenu={false} slashMenu={false} editor={editor} theme={theme} formattingToolbar={false} emojiPicker={false} onChange={()=>{
+    <BlockNoteView linkToolbar={false} sideMenu={false} slashMenu={false} editor={editor} theme={theme} formattingToolbar={false} emojiPicker={false} onChange={()=>{
       if(!sheet.current.applying&&api.current===sheet.current)patch({body:editor.document},sheet.current)
     }}>
+      <LinkToolbarController linkToolbar={ExternalLinkToolbar}/>
       <BlockControls expand={expand}/>
       <InsertMenu expand={expand}/>
       <EmojiMenu/>
@@ -173,56 +180,15 @@ function App({initial}:{initial:Note[]}){
   },[theme])
   const [notes,setNotes]=useState(initial)
   const live=useRef(initial)
-  const [id,setId]=useState(()=>initial.find(n=>!n.trash&&n.id===(sessionStorage.getItem('activePage')||localStorage.getItem('current')))?.id||initial.find(n=>!n.trash)?.id)
-  const current=notes.find(n=>n.id===id&&!n.trash)
-  const active=notes.filter(n=>!n.trash)
-  const pages=active.map(pageOf)
-  const [outline,setOutline]=useState(()=>localStorage.getItem('outline')==='open')
-  const [jump,setJump]=useState<Jump>()
-  const scroller=useRef<HTMLDivElement>(null)
+  const active=useMemo(()=>notes.filter(n=>!n.trash),[notes])
+  const pages=useMemo(()=>active.map(pageOf),[active])
+  const panes=usePanes(initial,active)
+  const {id,focused,split,navigate}=panes
+  const current=active.find(n=>n.id===id)
+  const leftNote=active.find(n=>n.id===panes.visible('left'))
   const scrollPositions=useRef(new Map<string,number>())
-  const [tabIds,setTabs]=useState<string[]>(()=>{
-    let ids:string[]=[]
-    try{ids=JSON.parse(sessionStorage.getItem('openPages')||'[]')}catch{}
-    return [...new Set([...(Array.isArray(ids)?ids:[]),id].filter((key):key is string=>active.some(n=>n.id===key)))]
-  })
-  const tabs=tabIds.flatMap(key=>active.find(n=>n.id===key)??[])
   const [editingTab,setEditingTab]=useState<string>()
-  const [history,setHistory]=useState<{back:string[],forward:string[]}>({back:[],forward:[]})
-  function navigate(direction:'back'|'forward'){
-    const opposite=direction==='back'?'forward':'back'
-    const stack=history[direction]
-    const index=stack.findIndex(key=>key!==id&&active.some(n=>n.id===key))
-    const target=index<0?undefined:active.find(n=>n.id===stack[index])
-    if(!target)return undefined
-    return ()=>{
-      setHistory({...history,[direction]:stack.slice(index+1),[opposite]:id?[id,...history[opposite]]:history[opposite]})
-      select(target,true)
-    }
-  }
-  useEffect(()=>{
-    sessionStorage.setItem('openPages',JSON.stringify(tabIds))
-    if(id)sessionStorage.setItem('activePage',id)
-    else sessionStorage.removeItem('activePage')
-  },[tabIds,id])
-  function closeTab(n:Note){
-    const index=tabs.findIndex(tab=>tab.id===n.id)
-    setTabs(old=>old.filter(key=>key!==n.id))
-    if(n.id===id)select(tabs[index+1]||tabs[index-1])
-  }
-  function reorderTabs(from:string,to:string){
-    setTabs(old=>{
-      const next=old.slice(),fromIndex=next.indexOf(from),toIndex=next.indexOf(to)
-      if(fromIndex<0||toIndex<0||fromIndex===toIndex)return old
-      next.splice(fromIndex,1)
-      next.splice(toIndex,0,from)
-      return next
-    })
-  }
-  const go:Go=(n,at)=>{
-    select(n)
-    if(at)setJump({id:n.id,block:at.block,node:at.node})
-  }
+  const go:Go=(n,at)=>select(n,focused,at)
   const [sidebarOrder,setSidebarOrder]=useState<SidebarOrder>(readSidebarOrder)
   useEffect(()=>{localStorage.setItem(sidebarOrderKey,JSON.stringify(sidebarOrder))},[sidebarOrder])
   const [backupPath,setBackupPath]=useState(()=>localStorage.getItem('autoBackupPath')||'')
@@ -411,7 +377,7 @@ function App({initial}:{initial:Note[]}){
     if(current?.folder&&selectedFolder!==current.folder)setSelectedFolder(current.folder)
   },[current?.folder])
   const [hidden,setHidden]=useState(false)
-  const [menu,setMenu]=useState(false)
+  const [menu,setMenu]=useState<Side|false>(false)
   const [modal,setModal]=useState<Modal>(null)
   const [tabPickerOpen,setTabPickerOpen]=useState(false)
   const [tabPickerFolder,setTabPickerFolder]=useState('')
@@ -421,18 +387,19 @@ function App({initial}:{initial:Note[]}){
   const [failed,setFailed]=useState(false)
   const errors=useRef(new Set<string>())
   const channel=useRef<BroadcastChannel|null>(null)
-  const [stale,setStale]=useState(false)
-  const [revision,refresh]=useState(0)
-  useLayoutEffect(()=>{
-    const el=scroller.current
-    if(!el||!id)return
-    const position=scrollPositions.current.get(id)??0
-    el.scrollTop=position
-    const frame=requestAnimationFrame(()=>{
-      if(scroller.current===el)el.scrollTop=position
+  const [stale,setStale]=useState(new Set<string>())
+  const [revision,refresh]=useState<Record<string,number>>({})
+  function reload(key:string){
+    refresh(old=>({...old,[key]:(old[key]||0)+1}))
+  }
+  function clearStale(key:string){
+    setStale(old=>{
+      if(!old.has(key))return old
+      const next=new Set(old)
+      next.delete(key)
+      return next
     })
-    return ()=>cancelAnimationFrame(frame)
-  },[id,revision])
+  }
   const unsaved=useRef(new Set<string>())
   const pending=useRef(0)
   const backupTimer=useRef<number|undefined>(undefined)
@@ -440,8 +407,12 @@ function App({initial}:{initial:Note[]}){
   const backupQueued=useRef(false)
   const mcpTimer=useRef<number|undefined>(undefined)
   const mcpPollBusy=useRef(false)
-  const currentId=useRef(id)
-  currentId.current=id
+  const visibleIds=useRef(new Set<string|undefined>())
+  const leftId=panes.visible('left'),rightId=panes.visible('right')
+  useLayoutEffect(()=>{
+    visibleIds.current=new Set([leftId,rightId])
+    for(const key of stale)if(!visibleIds.current.has(key))void sync(key)
+  },[leftId,rightId,stale])
   function replace(note:Note){
     const all=live.current
     live.current=all.some(x=>x.id===note.id)?all.map(x=>x.id===note.id?note:x):[...all,note]
@@ -452,12 +423,11 @@ function App({initial}:{initial:Note[]}){
     const snapshot=live.current.find(n=>n.id===key)
     const disk=await readNote(key)
     if(!disk||unsaved.current.has(key)||snapshot!==live.current.find(n=>n.id===key))return
-    if(currentId.current===key){
-      if(!force){setStale(true);return}
-      setStale(false)
-      refresh(v=>v+1)
-      if(disk.trash)select(live.current.find(n=>!n.trash&&n.id!==key))
+    if(visibleIds.current.has(key)){
+      if(!force){setStale(old=>new Set(old).add(key));return}
+      reload(key)
     }
+    clearStale(key)
     replace(disk)
   }
   useEffect(()=>{
@@ -467,16 +437,17 @@ function App({initial}:{initial:Note[]}){
     bus.onmessage=e=>{if(typeof e.data==='string')void sync(e.data)}
     return ()=>bus.close()
   },[])
-  const api=useRef<OpenSheet|null>(null)
+  const editors={left:useRef<OpenSheet|null>(null),right:useRef<OpenSheet|null>(null)}
+  const composing=()=>Object.values(editors).some(ref=>ref.current?.editor.prosemirrorView.composing)
   const deferredCommands=useRef<MCPCommand[]>([])
   const [listener,setListener]=useState<ListenerStatus>()
   const listenerError=useRef('')
   const lastPublished=useRef<Note[]>([])
   const publishing=useRef(Promise.resolve())
-  const boardActions=useRef<{undo:()=>void,redo:()=>void}|null>(null)
+  type BoardActions={undo:()=>void,redo:()=>void}
+  const boards={left:useRef<BoardActions|null>(null),right:useRef<BoardActions|null>(null)}
   const file=useRef<HTMLInputElement>(null)
   const newId=useRef('')
-  const popup=useRef<HTMLDivElement>(null)
   const timer=useRef<number|undefined>(undefined)
   const notify=(message:string)=>{
     setMsg(message)
@@ -543,7 +514,7 @@ function App({initial}:{initial:Note[]}){
   // A second command or keystroke may arrive before React renders the first.
   // Update the mounted editor and its body reference together in one turn.
   function writeBody(note:Note,body:Note['body'],append=false){
-    const sheet=api.current
+    const sheet=Object.values(editors).find(ref=>ref.current?.id===note.id)?.current
     if(sheet?.id===note.id){
       if(sheet.base!==note.body)throw Error('编辑器正在同步，请稍后重试')
       const {editor}=sheet
@@ -603,7 +574,7 @@ function App({initial}:{initial:Note[]}){
     throw Error('不支持的 MCP 操作')
   }
   async function pollMCPCommands(){
-    if(mcpPollBusy.current||api.current?.editor.prosemirrorView.composing)return
+    if(mcpPollBusy.current||composing())return
     mcpPollBusy.current=true
     try{
       const result=await mcp({kind:'poll'}) as {commands?:MCPCommand[],listener?:ListenerStatus}
@@ -615,7 +586,7 @@ function App({initial}:{initial:Note[]}){
         notify(warning||'MCP 连接已恢复')
       }
       deferredCommands.current.push(...result.commands||[])
-      if(!deferredCommands.current.length||api.current?.editor.prosemirrorView.composing)return
+      if(!deferredCommands.current.length||composing())return
       const receipts=await Promise.all(deferredCommands.current.splice(0).map(async command=>{
         try{
           const saved=await applyMCPCommand(command)
@@ -641,20 +612,13 @@ function App({initial}:{initial:Note[]}){
     setModal(which)
     setMenu(false)
   }
-  function select(n?:Note,fromHistory=false){
-    if(id&&scroller.current)scrollPositions.current.set(id,scroller.current.scrollTop)
-    if(desktop&&!fromHistory&&id&&id!==n?.id)setHistory(old=>({back:[id,...old.back].slice(0,100),forward:[]}))
+  function select(n?:Note,side:Side=focused,at?:JumpAnchor,transfer=false){
+    if(!n)return
     setEditingTab(undefined)
-    if(stale&&id&&n?.id!==id){setStale(false);void sync(id)}
-    setJump(undefined)
-    setId(n?.id)
-    if(n)setTabs(old=>old.includes(n.id)?old:[...old,n.id])
+    panes.open(n.id,side,at,transfer)
     newId.current=''
-    if(n){
-      localStorage.setItem('current',n.id)
-      setSelectedFolder(n.folder)
-      setExpanded(old=>old.includes(n.folder)?old:[...old,n.folder])
-    }
+    setSelectedFolder(n.folder)
+    setExpanded(old=>old.includes(n.folder)?old:[...old,n.folder])
     show(null)
   }
   function storeNote(n:Note){
@@ -676,12 +640,9 @@ function App({initial}:{initial:Note[]}){
         errors.current.delete(n.id)
         if(JSON.stringify(note)!==JSON.stringify(n)){
           replace(note)
-          if(currentId.current===n.id){
-            refresh(v=>v+1)
-            if(note.trash)select(copy)
-          }
+          if(visibleIds.current.has(n.id))reload(n.id)
         }
-        if(currentId.current===n.id)setStale(false)
+        clearStale(n.id)
       }
       return !copy
     },()=>{errors.current.add(n.id);return false}).finally(()=>{
@@ -689,28 +650,28 @@ function App({initial}:{initial:Note[]}){
       if(--pending.current===0)setSaving(false)
     })
   }
-  function patch(p:Partial<Note>,source?:OpenSheet){
-    const latest=live.current.find(n=>n.id===id)
+  function patch(p:Partial<Note>,source?:OpenSheet,key=id){
+    const latest=live.current.find(n=>n.id===key&&!n.trash)
     if(!latest)return
     if(source&&p.body){
       if(source.base!==latest.body){
         storeNote({...latest,id:crypto.randomUUID(),title:titleOf(latest)+'（编辑副本）',body:p.body,updated:Date.now()})
         notify('正文已更新，本次输入已保留在编辑副本中')
-        refresh(v=>v+1)
+        reload(latest.id)
         return
       }
       source.base=p.body
     }
     storeNote({...latest,...p,updated:Date.now()})
   }
-  function add(folder=selectedFolder||current?.folder||folders[0]||'我的项目',board=false,base=false,favorite=false){
+  function add(folder=selectedFolder||current?.folder||folders[0]||'我的项目',board=false,base=false,favorite=false,side:Side=focused){
     const n=createNote(folder)
     n.favorite=favorite
     if(base)n.base={...defaults}
     if(board)n.board={nodes:[],edges:[]}
     storeNote(n)
     selectProject(folder)
-    select(n)
+    select(n,side)
     newId.current=n.id
     if(board||base)setEditingTab(n.id)
   }
@@ -722,8 +683,7 @@ function App({initial}:{initial:Note[]}){
     const note=live.current.find(n=>n.id===noteId&&!n.trash)
     if(!note)return
     storeNote({...note,trash:true,updated:Date.now()})
-    closeTab(note)
-    if(noteId===id&&tabs.length<=1)select(active.find(n=>n.id!==noteId))
+    if(noteId===id&&!split&&panes.tabs('left').length<=1)select(active.find(n=>n.id!==noteId))
     setMenu(false)
     setContextMenu(null)
     notify('已移入回收站，可随时恢复')
@@ -773,7 +733,7 @@ function App({initial}:{initial:Note[]}){
   },[desktop])
   useEffect(()=>{
     function outside(e:PointerEvent){
-      if(!popup.current?.contains(e.target as Node))setMenu(false)
+      if(!(e.target as Element)?.closest?.('header .popup'))setMenu(false)
       if(!(e.target as Element)?.closest?.('.context-menu'))setContextMenu(null)
     }
     function context(e:MouseEvent){
@@ -783,19 +743,28 @@ function App({initial}:{initial:Note[]}){
       if(target.closest('input,textarea,select'))return
       e.preventDefault()
       const editorSurface=target.closest('article,.document-frame')
-      if(editorSurface&&current){
+      const key=editorSurface?.closest<HTMLElement>('[data-pane]')?.dataset.note
+      if(key){
         const selectedText=window.getSelection()?.toString().trim()||undefined
-        setContextMenu({kind:'note',noteId:current.id,x:e.clientX,y:e.clientY,selectedText})
+        setContextMenu({kind:'note',noteId:key,x:e.clientX,y:e.clientY,selectedText})
       }
     }
     function keyboard(e:KeyboardEvent){
       if(e.isComposing)return
       if(e.key==='Escape'){show(null);return}
-      if(modal)return
+      if(modal||tabPickerOpen)return
       if(e.ctrlKey||e.metaKey){
         if(!e.altKey&&!e.shiftKey&&(e.code==='Backslash'||e.key==='\\')&&!document.querySelector('[role="dialog"]')){
           e.preventDefault()
           if(!e.repeat)setHidden(old=>!old)
+          return
+        }
+        if(e.altKey&&e.code==='KeyS'){
+          e.preventDefault()
+          if(!e.repeat){
+            panes.toggle()
+            requestAnimationFrame(()=>document.querySelector<HTMLElement>('[data-focused=true] :is(.side-search input,.bn-editor[contenteditable=true])')?.focus({preventScroll:true}))
+          }
           return
         }
         if(e.key===','){e.preventDefault();show('设置')}
@@ -827,12 +796,119 @@ function App({initial}:{initial:Note[]}){
   const folderDialog=modal==='移动到项目'||modal==='新建项目'
   const toggleSidebar=()=>setHidden(old=>!old)
   const toggleTheme=()=>settings.update('theme',theme==='light'?2:1)
-  const toggleOutline=()=>{localStorage.setItem('outline',outline?'closed':'open');setOutline(!outline)}
-  const undo=()=>(current?.board?boardActions.current:api.current?.editor)?.undo()
-  const redo=()=>(current?.board?boardActions.current:api.current?.editor)?.redo()
+  const outline=split&&panes.tool==='outline'&&!!leftNote
+  const toggleOutline=()=>outline?panes.dismiss():panes.display('outline')
+  const undo=()=>(current?.board?boards[focused].current:editors[focused].current?.editor)?.undo()
+  const redo=()=>(current?.board?boards[focused].current:editors[focused].current?.editor)?.redo()
   const themeLabel=theme==='dark'?'切换到亮色主题':'切换到暗色主题'
-  const outlineLabel=outline?'隐藏目录与反向链接':'显示目录与反向链接'
-  return <div className={'app '+theme+' '+settings.classes+(desktop?' desktop':'')+(current?.board?' drawing':'')+(hidden?' compact':'')}>
+  const outlineLabel=outline?'隐藏目录与反向链接':'显示左栏目录与反向链接'
+  const splitLabel=split?'收起右栏':'打开右栏'
+  function renderPane(side:Side){
+    const right=side==='right'
+    const id=panes.visible(side)
+    const current=active.find(n=>n.id===id)
+    const tabs=panes.tabs(side)
+    const api=editors[side],boardActions=boards[side],jump=panes.jump(side)
+    const tool=right?panes.tool:undefined
+    const open:Go=(note,anchor)=>select(note,side,anchor)
+    const savePage=(p:Partial<Note>,source?:OpenSheet)=>{if(id)patch(p,source,id)}
+    const create=(folder=current?.folder||selectedFolder||leftNote?.folder||folders[0]||'我的项目',board=false,base=false,favorite=false)=>add(folder,board,base,favorite,side)
+    function dropPage(e:React.DragEvent){
+      const key=e.dataTransfer.getData('application/x-sailpad-page')
+      if(!key)return
+      e.preventDefault()
+      e.stopPropagation()
+      const note=active.find(n=>n.id===key)
+      if(!note)return
+      const target=(e.target as Element).closest<HTMLElement>('[data-tab-id]')?.dataset.tabId
+      if(target&&tabs.some(n=>n.id===key))panes.reorder(side,key,target)
+      else select(note,side,undefined,true)
+    }
+    return <div key={side} className={'editor-pane'+(current?.board?' drawing':'')} data-pane={side} data-note={id}
+      role="region" aria-label={right?'右栏':'左栏'} data-focused={side===focused}
+      onPointerDownCapture={()=>{if(side!==focused)panes.focus(side)}} onFocusCapture={()=>{if(side!==focused)panes.focus(side)}}
+      onDragOverCapture={e=>{
+        if(!e.dataTransfer.types.includes('application/x-sailpad-page'))return
+        e.preventDefault()
+        e.stopPropagation()
+        e.dataTransfer.dropEffect='move'
+        e.currentTarget.classList.add('drop-page')
+      }}
+      onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))e.currentTarget.classList.remove('drop-page')}}
+      onDropCapture={e=>{e.currentTarget.classList.remove('drop-page');dropPage(e)}}>
+      <header>
+        <Tabs tabs={tabs} id={id} close={n=>panes.close(side,n.id)} go={open}
+          editing={editingTab} edit={setEditingTab} rename={title=>savePage({title})}
+          onContextMenu={(note,x,y)=>setContextMenu({kind:'tab',side,noteId:note.id,x,y})}/>
+        {tool&&<div className="utility-tab">
+          {outline?<ListTree/>:<Search/>}<span>{outline?'目录与反向链接':'新标签页'}</span>
+          <button title="关闭当前面板" onClick={panes.dismiss}><X/></button>
+        </div>}
+        <button className="new-tab" title={right?'在右侧打开或新建页面':'打开或新建页面'} onClick={()=>{
+          if(right){
+            if(tool==='start')document.querySelector<HTMLInputElement>('.side-search input')?.focus()
+            else panes.display('start')
+          }else{
+            setTabPickerFolder(current?.folder||selectedFolder||folders[0]||'我的项目')
+            setTabPickerOpen(true)
+          }
+        }}><Plus/></button>
+        <div className="save-status">
+          {(!right||panes.maximized)&&(failed?<button className="error" onClick={()=>show('备份与导入')}>保存失败，请导出备份</button>:
+            (current||rightId)&&<small title={saving?'保存中…':'已保存到本机'}>{saving?'保存中…':<><Check/>已保存到本机</>}</small>)}
+        </div>
+        {right&&leftNote&&<button title={outlineLabel} aria-pressed={outline} onClick={toggleOutline}><ListTree/></button>}
+        {(current||!desktop&&!right)&&<div className="popup">
+          <button title="更多操作" aria-expanded={menu===side} onClick={()=>setMenu(menu===side?false:side)}><Ellipsis/></button>
+          {menu===side&&<div className="menu" role="menu">
+            {!desktop&&<button role="menuitem" onClick={()=>{toggleTheme();setMenu(false)}}>{theme==='dark'?<Sun/>:<Moon/>}{themeLabel}</button>}
+            {current&&<>
+              {!desktop&&!current.base&&<>
+                <button role="menuitem" onClick={()=>{undo();setMenu(false)}}><Undo2/>{current.board?'撤销画布操作':'撤销正文编辑'}</button>
+                <button role="menuitem" onClick={()=>{redo();setMenu(false)}}><Redo2/>{current.board?'重做画布操作':'重做正文编辑'}</button>
+              </>}
+              {!desktop&&!right&&<button role="menuitem" onClick={()=>{toggleOutline();setMenu(false)}}><ListTree/>{outlineLabel}</button>}
+              <button role="menuitem" onClick={()=>{savePage({favorite:!current.favorite});setMenu(false)}}><Star className={current.favorite?'star':''}/>{current.favorite?'取消收藏':'收藏页面'}</button>
+              <div className="menu-divider"/>
+              {!current.board&&!current.base&&<button role="menuitem" onClick={()=>{savePage({cover:!current.cover});setMenu(false)}}><Picture/>{current.cover?'移除封面':'添加山水封面'}</button>}
+              <button role="menuitem" onClick={()=>{show('移动到项目');setMenu(false)}}><FolderInput/>移动到项目</button>
+              {current.base?<button role="menuitem" onClick={()=>{show('备份与导入');setMenu(false)}}><Download/>备份全部数据</button>:current.board?<button role="menuitem" onClick={()=>{
+                const links=new Set(current.board?.nodes.map(n=>n.data.noteId))
+                download(titleOf(current)+'.json',JSON.stringify({format:'note-one/1',notes:[current,...active.filter(n=>links.has(n.id))]}))
+                setMenu(false)
+              }}><Download/>导出画布与引用笔记</button>:<button role="menuitem" onClick={()=>{
+                download(titleOf(current)+'.md','# '+titleOf(current)+'\n\n'+api.current?.editor.blocksToMarkdownLossy())
+                setMenu(false)
+              }}><Download/>导出 Markdown</button>}
+              <button role="menuitem" className="error" onClick={()=>{trash(current.id);setMenu(false)}}><Trash2/>移入回收站</button>
+            </>}
+          </div>}
+        </div>}
+        {right&&<button className="enlarge-pane" title={panes.maximized?'恢复双栏':'放大右栏'} onClick={panes.maximize}>
+          {panes.maximized?<Minimize2/>:<Maximize2/>}
+        </button>}
+        {(right||!split)&&<button title={splitLabel+' (Ctrl+Alt+S)'} aria-label={splitLabel} aria-expanded={split} onClick={panes.toggle}><PanelRight/></button>}
+      </header>
+      {id&&stale.has(id)&&<button className="sync-notice" disabled={saving||failed} onClick={()=>void sync(id,true)}>此页在其他窗口有更新，点击载入最新内容</button>}
+      <div className="document-frame">
+      {tool==='outline'&&leftNote?<Outline pages={pages} note={leftNote}
+        go={(note,anchor)=>select(note,note.id===leftNote.id?'left':'right',anchor)}/>:
+        tool?<SideStart pages={pages} leftId={leftNote?.id} go={(n,at)=>select(n,'right',at,true)}
+          create={()=>create()} outline={()=>panes.display('outline')} cancel={panes.dismiss}/>:
+        <PaneScroll id={id} key={id+'-'+(revision[id||'']||0)} positions={scrollPositions.current}>
+        {current?.base?<Base owner={current} config={current.base} notes={active} save={base=>savePage({base})} update={storeNote} open={open} create={create}/>:current?.board?<Suspense fallback={<div className="empty">正在打开画布…</div>}>
+          <Canvas jump={jump} theme={theme} initial={current.board} save={board=>savePage({board})} actions={boardActions} notes={active.filter(n=>!n.board&&!n.base)} open={open}/>
+        </Suspense>:current?<Sheet pages={pages} go={open} jump={jump} create={title=>{
+          const linked=createNote(current.folder,title)
+          storeNote(linked)
+          return pageOf(linked)
+        }} theme={theme} note={current} patch={savePage} api={api} focusTitle={newId.current===id}/>:
+          <div className="empty"><BookOpen/><p>没有打开的页面</p><button className="new" onClick={()=>create()}>新建页面</button></div>}
+        </PaneScroll>}
+      </div>
+    </div>
+  }
+  return <div className={'app '+theme+' '+settings.classes+(desktop?' desktop':'')+(split?' split':'')+(hidden?' compact':'')}>
     {desktop?<TitleBar hidden={hidden} modalOpen={!!modal} toggleSidebar={toggleSidebar} back={navigate('back')} forward={navigate('forward')} onError={notify}
       menus={{
         文件:[
@@ -849,7 +925,8 @@ function App({initial}:{initial:Note[]}){
         ],
         视图:[
           {label:hidden?'展开侧栏':'收起侧栏',shortcut:'Ctrl \\',run:toggleSidebar},
-          {label:outlineLabel,run:toggleOutline,disabled:!current},
+          {label:splitLabel,shortcut:'Ctrl Alt S',run:panes.toggle},
+          {label:outlineLabel,run:toggleOutline,disabled:!leftNote&&!outline},
           {label:themeLabel,run:toggleTheme}
         ],
         帮助:[{label:'快捷键',run:()=>show('快捷键')}]
@@ -887,12 +964,12 @@ function App({initial}:{initial:Note[]}){
             const pin=n.pinnedAt?'取消置顶':'置顶'
             return <div key={n.id} draggable className={'doc-row'+(n.id===id?' current':'')+(n.pinnedAt?' pinned':'')}
               onContextMenu={e=>{e.preventDefault();setContextMenu({kind:'note',noteId:n.id,x:e.clientX,y:e.clientY})}}
-              onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','note:'+n.id);e.currentTarget.classList.add('dragging')}}
+              onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','note:'+n.id);e.dataTransfer.setData('application/x-sailpad-page',n.id);e.currentTarget.classList.add('dragging')}}
               onDragEnd={e=>e.currentTarget.classList.remove('dragging')}
               onDragOver={e=>{e.preventDefault();e.stopPropagation();e.currentTarget.classList.add('drop-target')}}
               onDragLeave={e=>e.currentTarget.classList.remove('drop-target')}
               onDrop={e=>{e.preventDefault();e.stopPropagation();e.currentTarget.classList.remove('drop-target');const after=e.clientY>e.currentTarget.getBoundingClientRect().top+e.currentTarget.getBoundingClientRect().height/2;handleSidebarDrop(e,{type:'note',folder,noteId:n.id,after})}}>
-              <button className={'doc '+(n.id===id?'active':'')} title={title} aria-current={n.id===id?'page':undefined} onClick={()=>select(n)}>
+              <button className={'doc '+(n.id===id?'active':'')} title={title} aria-current={n.id===id?'page':undefined} onClick={e=>e.altKey?select(n,'right',undefined,true):select(n)}>
                 {n.base?<Table2/>:n.board?<Workflow/>:<FileText/>}<span>{title}</span>{n.board&&<small>画布</small>}
               </button>
               <div className="doc-actions">
@@ -910,56 +987,10 @@ function App({initial}:{initial:Note[]}){
       </footer>
     </aside></div>
     {!hidden&&<SidebarResize collapse={()=>setHidden(true)}/>}
-    <main>
-      <header>
-        <Tabs tabs={tabs} id={id} close={closeTab} go={go} reorder={reorderTabs}
-          editing={editingTab} edit={setEditingTab} rename={title=>patch({title})}
-          onContextMenu={(note,x,y)=>setContextMenu({kind:'tab',noteId:note.id,x,y})}/>
-        <button className="new-tab" title="打开或新建页面" onClick={()=>{setTabPickerFolder(current?.folder||selectedFolder||folders[0]||'我的项目');setTabPickerOpen(true)}}><Plus/></button>
-        <div className="save-status">
-          {failed?<button className="error" onClick={()=>show('备份与导入')}>保存失败，请导出备份</button>:current&&<small>{saving?'保存中…':<><Check/>已保存到本机</>}</small>}
-        </div>
-        {(!desktop||current)&&<div className="popup" ref={popup}>
-          <button title="更多操作" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Ellipsis/></button>
-          {menu&&<div className="menu" role="menu">
-            {!desktop&&<button role="menuitem" onClick={()=>{toggleTheme();setMenu(false)}}>{theme==='dark'?<Sun/>:<Moon/>}{themeLabel}</button>}
-            {current&&<>
-              {!desktop&&!current.base&&<>
-                <button role="menuitem" onClick={()=>{undo();setMenu(false)}}><Undo2/>{current.board?'撤销画布操作':'撤销正文编辑'}</button>
-                <button role="menuitem" onClick={()=>{redo();setMenu(false)}}><Redo2/>{current.board?'重做画布操作':'重做正文编辑'}</button>
-              </>}
-              {!desktop&&<button role="menuitem" onClick={()=>{toggleOutline();setMenu(false)}}><ListTree/>{outlineLabel}</button>}
-              <button role="menuitem" onClick={()=>{patch({favorite:!current.favorite});setMenu(false)}}><Star className={current.favorite?'star':''}/>{current.favorite?'取消收藏':'收藏页面'}</button>
-              <div className="menu-divider"/>
-              {!current.board&&!current.base&&<button role="menuitem" onClick={()=>{patch({cover:!current.cover});setMenu(false)}}><Picture/>{current.cover?'移除封面':'添加山水封面'}</button>}
-              <button role="menuitem" onClick={()=>{show('移动到项目');setMenu(false)}}><FolderInput/>移动到项目</button>
-              {current.base?<button role="menuitem" onClick={()=>{show('备份与导入');setMenu(false)}}><Download/>备份全部数据</button>:current.board?<button role="menuitem" onClick={()=>{
-                const links=new Set(current.board?.nodes.map(n=>n.data.noteId))
-                download(titleOf(current)+'.json',JSON.stringify({format:'note-one/1',notes:[current,...active.filter(n=>links.has(n.id))]}))
-                setMenu(false)
-              }}><Download/>导出画布与引用笔记</button>:<button role="menuitem" onClick={()=>{
-                download(titleOf(current)+'.md','# '+titleOf(current)+'\n\n'+api.current?.editor.blocksToMarkdownLossy())
-                setMenu(false)
-              }}><Download/>导出 Markdown</button>}
-              <button role="menuitem" className="error" onClick={()=>{trash(current.id);setMenu(false)}}><Trash2/>移入回收站</button>
-            </>}
-          </div>}
-        </div>}
-      </header>
-      {stale&&id&&<button className="sync-notice" disabled={saving||failed} onClick={()=>void sync(id,true)}>此页在其他窗口有更新，点击载入最新内容</button>}
-      <div className="document-frame">
-      <div className="scroll" ref={scroller} key={id+'-'+revision} onScroll={event=>{if(id)scrollPositions.current.set(id,event.currentTarget.scrollTop)}}>
-        {current?.base?<Base owner={current} config={current.base} notes={active} save={base=>patch({base})} update={storeNote} open={select} create={add}/>:current?.board?<Suspense fallback={<div className="empty">正在打开画布…</div>}>
-          <Canvas jump={jump} theme={theme} initial={current.board} save={board=>patch({board})} actions={boardActions} notes={active.filter(n=>!n.board&&!n.base)} open={select}/>
-        </Suspense>:current?<Sheet pages={pages} go={go} jump={jump} create={title=>{
-          const linked=createNote(current.folder,title)
-          storeNote(linked)
-          return pageOf(linked)
-        }} theme={theme} note={current} patch={patch} api={api} focusTitle={newId.current===id}/>:
-          <div className="empty"><BookOpen/><p>没有打开的页面</p><button className="new" onClick={()=>add()}>新建页面</button></div>}
-      </div>
-      {outline&&current&&<Outline pages={pages} note={current} go={go} close={()=>{localStorage.setItem('outline','closed');setOutline(false)}}/>}
-      </div>
+    <main className={panes.maximized?'right-only':undefined}>
+      {renderPane('left')}
+      {split&&<Divider/>}
+      {split&&renderPane('right')}
     </main>
     {tabPickerOpen&&<TabPicker pages={pages} folders={folders} folder={tabPickerFolder||current?.folder||selectedFolder||folders[0]||'我的项目'}
       go={(note,anchor)=>{go(note,anchor);setTabPickerOpen(false)}}
@@ -1055,10 +1086,12 @@ function App({initial}:{initial:Note[]}){
       if(!note)return null
       const pinned=!!note.pinnedAt
       const close=()=>setContextMenu(null)
-      return <div className="context-menu context-menu-note" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-310))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
+      return <div className="context-menu context-menu-note" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-370))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
         <div className="context-menu-head"><div className="context-menu-heading"><span className="context-menu-icon">{note.board?<Workflow/>:note.base?<Table2/>:<FileText/>}</span><span><strong>{titleOf(note)}</strong><small>{note.folder} · {note.board?'画布':note.base?'Base':'页面'}</small></span></div><button className="context-menu-close" aria-label="关闭菜单" onClick={close}><X/></button></div>
         <div className="context-menu-label">{note.board?'画布操作':note.base?'Base 操作':'页面操作'}</div>
         <button onClick={()=>{select(note);close()}}><ExternalLink/><span>打开{note.board?'画布':note.base?'Base':'页面'}</span></button>
+        {rightId===note.id?<button onClick={()=>{select(note,'left',undefined,true);close()}}><ArrowLeftToLine/><span>移到左栏</span></button>:
+          <button onClick={()=>{select(note,'right',undefined,true);close()}}><ArrowRightToLine/><span>在右侧打开</span><kbd>Alt 点击</kbd></button>}
         <button onClick={()=>togglePin(note.id)}>{pinned?<PinOff/>:<Pin/>}<span>{pinned?'取消置顶':`置顶${note.board?'画布':note.base?'Base':'页面'}`}</span></button>
         <button onClick={()=>{close();select(note);show('移动到项目')}}><FolderInput/><span>移动到项目</span></button>
         {note.board&&<button onClick={()=>{const links=new Set(note.board?.nodes.map(node=>node.data.noteId));download(titleOf(note)+'.json',JSON.stringify({format:'note-one/1',notes:[note,...active.filter(item=>links.has(item.id))]}));close()}}><Download/><span>导出画布与引用笔记</span></button>}
@@ -1071,17 +1104,20 @@ function App({initial}:{initial:Note[]}){
       </div>
     })()}
     {contextMenu?.kind==='tab'&&(()=>{
+      const side=contextMenu.side
+      const tabs=panes.tabs(side)
       const note=tabs.find(item=>item.id===contextMenu.noteId)
       if(!note)return null
       const index=tabs.findIndex(item=>item.id===note.id)
       const close=()=>setContextMenu(null)
-      return <div className="context-menu context-menu-tab" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-250))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
+      return <div className="context-menu context-menu-tab" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-290))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
         <div className="context-menu-head"><div className="context-menu-heading"><span className="context-menu-icon"><FileText/></span><span><strong>{titleOf(note)}</strong><small>标签页</small></span></div><button className="context-menu-close" aria-label="关闭菜单" onClick={close}><X/></button></div>
         <button onClick={()=>{select(note);close()}}><ExternalLink/><span>切换到此标签</span></button>
         <button onClick={()=>{select(note);setEditingTab(note.id);close()}}><Pencil/><span>重命名</span></button>
-        <button onClick={()=>{closeTab(note);close()}}><X/><span>关闭标签</span></button>
-        <button disabled={tabs.length<2} onClick={()=>{setTabs([note.id]);if(id!==note.id)select(note);close()}}><Copy/><span>仅保留此标签</span></button>
-        <button disabled={index===tabs.length-1} onClick={()=>{setTabs(old=>old.slice(0,index+1));if(id&&tabs.findIndex(item=>item.id===id)>index)select(note);close()}}><FolderInput/><span>关闭右侧标签</span></button>
+        <button onClick={()=>{select(note,opposite(side),undefined,true);close()}}>{side==='left'?<ArrowRightToLine/>:<ArrowLeftToLine/>}<span>{side==='left'?'移到右栏':'移到左栏'}</span></button>
+        <button onClick={()=>{panes.close(side,note.id);close()}}><X/><span>关闭标签</span></button>
+        <button disabled={tabs.length<2} onClick={()=>{panes.retain(side,[note.id]);select(note,side);close()}}><Copy/><span>仅保留此标签</span></button>
+        <button disabled={index===tabs.length-1} onClick={()=>{panes.retain(side,tabs.slice(0,index+1).map(n=>n.id));close()}}><FolderInput/><span>关闭右侧标签</span></button>
       </div>
     })()}
     {msg&&<div className="toast" role="status">{msg}</div>}
