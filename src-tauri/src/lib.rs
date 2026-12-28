@@ -25,6 +25,10 @@ fn absolute_local_path(value: &str) -> Result<PathBuf, String> {
 }
 
 fn default_backup_directory() -> PathBuf {
+    let preferred = PathBuf::from(r"D:\Sailpad\Backups");
+    if Path::new(r"D:\").is_dir() {
+        return preferred;
+    }
     let home = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -73,10 +77,162 @@ fn pick_folder() -> Result<Option<String>, String> {
     }
 }
 
+fn project_directory(payload: &Value) -> Result<PathBuf, String> {
+    let path = absolute_local_path(
+        payload
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or("请选择本机磁盘上已存在的文件夹。")?,
+    )?;
+    let canonical =
+        fs::canonicalize(path).map_err(|_| "找不到这个项目文件夹，请检查路径。".to_string())?;
+    if !canonical.is_dir() {
+        return Err("请选择本机磁盘上已存在的文件夹。".into());
+    }
+    Ok(canonical)
+}
+
+fn project_note_filename(title: &str, id: &str) -> String {
+    let mut slug = title
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || "\\/:*?\"<>|".contains(ch) {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    slug = slug.chars().take(80).collect();
+    if slug.is_empty() {
+        slug = "无标题笔记".into();
+    }
+    let compact = id.replace('-', "");
+    format!("{}--{}.md", slug, &compact[..compact.len().min(32)])
+}
+
+fn read_project_notes(path: &Path) -> Result<Value, String> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(path).map_err(|_| "无法读取项目文件夹。".to_string())? {
+        let entry = entry.map_err(|_| "无法读取项目文件夹。".to_string())?;
+        let file_path = entry.path();
+        if !file_path.is_file() || file_path.extension().and_then(|ext| ext.to_str()) != Some("md")
+        {
+            continue;
+        }
+        let content = match fs::read_to_string(&file_path) {
+            Ok(content) if content.starts_with("<!-- sailpad-note:") => content,
+            _ => continue,
+        };
+        files.push(json!({"name":entry.file_name().to_string_lossy(),"content":content}));
+    }
+    Ok(json!({"files":files}))
+}
+
+fn read_project_note(path: &Path, payload: &Value) -> Result<Value, String> {
+    let id = payload
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("笔记编号无效。")?;
+    let parsed_id = uuid::Uuid::parse_str(id).map_err(|_| "笔记编号无效。")?;
+    let suffix = format!("--{}.md", parsed_id.to_string().replace('-', ""));
+    for entry in fs::read_dir(path).map_err(|_| "无法读取项目文件夹。".to_string())? {
+        let entry = entry.map_err(|_| "无法读取项目文件夹。".to_string())?;
+        let candidate = entry.path();
+        if candidate.is_file()
+            && candidate
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(&suffix))
+        {
+            let content =
+                fs::read_to_string(candidate).map_err(|_| "项目笔记文件无法读取。".to_string())?;
+            return Ok(json!({"content":content}));
+        }
+    }
+    Ok(json!({"content":Value::Null}))
+}
+
+fn write_project_note(path: &Path, payload: &Value) -> Result<Value, String> {
+    let id = payload
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("笔记编号无效。")?;
+    let parsed_id = uuid::Uuid::parse_str(id).map_err(|_| "笔记编号无效。")?;
+    let title = payload
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("无标题笔记");
+    let content = payload
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or("笔记内容无效。")?;
+    if content.len() > 64 * 1024 * 1024 {
+        return Err("笔记文件超过 64 MB，未写入项目文件夹。".into());
+    }
+    let filename = project_note_filename(title, &parsed_id.to_string());
+    let target = path.join(&filename);
+    let temporary = path.join(format!(".sailpad-{}.tmp", parsed_id));
+    fs::write(&temporary, content)
+        .map_err(|_| "笔记文件写入失败，请检查项目文件夹权限。".to_string())?;
+    fs::rename(&temporary, &target).map_err(|_| {
+        let _ = fs::remove_file(&temporary);
+        "笔记文件更新失败，请检查项目文件夹权限。".to_string()
+    })?;
+
+    let suffix = format!("--{}.md", parsed_id.to_string().replace('-', ""));
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let candidate = entry.path();
+            if candidate != target
+                && candidate.is_file()
+                && candidate
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.ends_with(&suffix))
+            {
+                let _ = fs::remove_file(candidate);
+            }
+        }
+    }
+    Ok(json!({"name":filename}))
+}
+
+fn delete_project_note(path: &Path, payload: &Value) -> Result<Value, String> {
+    let id = payload
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("笔记编号无效。")?;
+    let parsed_id = uuid::Uuid::parse_str(id).map_err(|_| "笔记编号无效。")?;
+    let suffix = format!("--{}.md", parsed_id.to_string().replace('-', ""));
+    let mut deleted = false;
+    for entry in fs::read_dir(path).map_err(|_| "无法读取项目文件夹。".to_string())? {
+        let entry = entry.map_err(|_| "无法读取项目文件夹。".to_string())?;
+        let candidate = entry.path();
+        if candidate.is_file()
+            && candidate
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(&suffix))
+        {
+            fs::remove_file(candidate).map_err(|_| "旧项目笔记文件未能移除。".to_string())?;
+            deleted = true;
+        }
+    }
+    Ok(json!({"deleted":deleted}))
+}
+
 #[tauri::command]
 fn local_action(action: String, payload: Value) -> Result<Value, String> {
     match action.as_str() {
         "backup-directory" => Ok(json!({"path":default_backup_directory()})),
+        "project-notes-read" => read_project_notes(&project_directory(&payload)?),
+        "project-note-read" => read_project_note(&project_directory(&payload)?, &payload),
+        "project-note-write" => write_project_note(&project_directory(&payload)?, &payload),
+        "project-note-delete" => delete_project_note(&project_directory(&payload)?, &payload),
         "backup" => {
             let notes = payload
                 .get("notes")

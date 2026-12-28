@@ -23,7 +23,7 @@ import { zh } from '@blocknote/core/locales'
 import type { BlockNoteEditor } from '@blocknote/core'
 import '@blocknote/mantine/style.css'
 import { ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Clock3, Download, Ellipsis, FileText, FolderClosed, FolderInput, Image as Picture, PanelLeft, Plus, Redo2, Search, Star, Trash2, Undo2, Upload, X } from 'lucide-react'
-import { createNote, download, loadNotes, parseBackup, readNote, save, saveBatch, type Note } from './storage'
+import { createNote, download, loadNotes, parseBackup, readNote, save, saveBatch, takeWorkspaceWarning, type Note } from './storage'
 import { Landscape } from './Landscape'
 import './style.css'
 import './motion.css'
@@ -218,6 +218,24 @@ function App({initial}:{initial:Note[]}){
   }
   const [sidebarOrder,setSidebarOrder]=useState<SidebarOrder>(readSidebarOrder)
   useEffect(()=>{localStorage.setItem(sidebarOrderKey,JSON.stringify(sidebarOrder))},[sidebarOrder])
+  const [backupPath,setBackupPath]=useState(()=>localStorage.getItem('autoBackupPath')||'')
+  useEffect(()=>{
+    if(!desktop||backupPath)return
+    void local('backup-directory',{}).then(result=>{
+      const path=(result as {path?:string}).path||''
+      if(path)setBackupPath(path)
+    }).catch(()=>{})
+  },[desktop,backupPath])
+  const projectPathsSignature=useRef(JSON.stringify(sidebarOrder.projectPaths))
+  useEffect(()=>{
+    const signature=JSON.stringify(sidebarOrder.projectPaths)
+    if(signature===projectPathsSignature.current)return
+    projectPathsSignature.current=signature
+    const jobs=live.current.filter(note=>sidebarOrder.projectPaths[note.folder]).map(note=>save(note))
+    void Promise.allSettled(jobs).then(results=>{
+      if(results.some(result=>result.status==='rejected'))notify('部分笔记没有迁入项目文件夹，请检查工作区路径')
+    })
+  },[sidebarOrder.projectPaths])
   const [showArchived,setShowArchived]=useState(false)
   const allFolders=useMemo(()=>[...new Set([...sidebarOrder.folders,...active.map(n=>n.folder)])],[active,sidebarOrder.folders])
   const folders=useMemo(()=>{
@@ -291,6 +309,15 @@ function App({initial}:{initial:Note[]}){
   async function chooseFolder(){
     const result=await local('open',{kind:'pick'}) as {cancelled?:boolean,path?:string}
     return result.cancelled?'':(result.path||'')
+  }
+  async function chooseBackupDirectory(){
+    try{
+      const path=await chooseFolder()
+      if(!path)return
+      localStorage.setItem('autoBackupPath',path)
+      setBackupPath(path)
+      notify('自动备份位置已更新')
+    }catch(e){notify(e instanceof Error?e.message:'无法选择备份文件夹')}
   }
   function workspaceName(path:string){
     return path.replace(/[\\/]+$/,'').split(/[\\/]/).pop()||'新项目'
@@ -442,6 +469,10 @@ function App({initial}:{initial:Note[]}){
     window.clearTimeout(timer.current)
     timer.current=window.setTimeout(()=>setMsg(''),3000)
   }
+  useEffect(()=>{
+    const warning=takeWorkspaceWarning()
+    if(warning)notify(warning)
+  },[])
   async function copyText(text:string,message:string){
     try{await navigator.clipboard.writeText(text);notify(message)}catch{notify('无法复制到剪贴板')}
   }
@@ -867,7 +898,8 @@ function App({initial}:{initial:Note[]}){
           </button>)}
           {!notes.some(note=>note.trash)&&<p>回收站是空的</p>}
         </>} transfer={<>
-          <p>笔记存放在当前浏览器。清理网站数据或更换电脑前，请先导出备份。备份包含全部笔记和回收站内容。</p>
+          <p>{desktop?'已设置工作区的项目笔记保存在对应文件夹中。JSON 备份包含全部笔记和回收站内容。':'笔记保存在当前浏览器。清理网站数据或更换电脑前，请先导出备份。备份包含全部笔记和回收站内容。'}</p>
+          {desktop&&<div className="backup-location"><span>自动备份位置</span><small title={backupPath}>{backupPath||'正在读取默认目录…'}</small><button onClick={()=>void chooseBackupDirectory()}><FolderOpen/>更改位置</button></div>}
           <button className="new" onClick={()=>{download('Sailpad-'+Date.now()+'.json',JSON.stringify({format:'note-one/1',notes:live.current}));show(null)}}><Download/>导出全部笔记 (.json)</button>
           <button onClick={()=>file.current?.click()}><Upload/>导入备份为副本</button>
           <input type="file" accept=".json" hidden ref={file} onChange={e=>{const f=e.target.files?.[0];if(f)void restore(f);e.target.value=''}}/>

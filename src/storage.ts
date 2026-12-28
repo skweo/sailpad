@@ -1,10 +1,11 @@
 import {remapLinks} from './knowledge'
-import { createStore, get, promisifyRequest, setMany, values } from 'idb-keyval'
+import { createStore, del, delMany, get, promisifyRequest, setMany, values } from 'idb-keyval'
 import {mergeNote} from './merge'
 import type { PartialBlock } from '@blocknote/core'
 import { readBoard, type Board } from './graph'
 
 import { validBase, type BaseConfig } from './base/model'
+import { readWorkspaceNote, readWorkspaceNotes, removeWorkspaceNote, writeWorkspaceNote } from './workspace'
 export type Note = {
   relations?:{source:string,base:string,target:string}[]
   base?:BaseConfig
@@ -58,24 +59,113 @@ function samples() {
 }
 
 const db=createStore('note-one-v1','notes')
+let workspaceSyncWarning=''
+export function takeWorkspaceWarning(){
+  const warning=workspaceSyncWarning
+  workspaceSyncWarning=''
+  return warning
+}
+function projectPaths(){
+  try{return (JSON.parse(localStorage.getItem('note-one.sidebar.order')||'{}') as {projectPaths?:Record<string,string>}).projectPaths||{}}
+  catch{return {}}
+}
 export async function loadNotes(){
   const all=await values<Note>(db)
-  if(all.length) return all.sort((a,b)=>b.updated-a.updated)
-  const initial=samples()
-  await saveBatch(initial)
-  return initial
+  const merged=new Map(all.map(note=>[note.id,note]))
+  const verifiedIds:string[]=[]
+  if(typeof window!=='undefined'&&'__TAURI_INTERNALS__' in window){
+    try{
+      const paths=projectPaths()
+      for(const [folder,path] of Object.entries(paths)){
+        if(typeof path!=='string'||!path)continue
+        const workspace=await readWorkspaceNotes(path)
+        const workspaceById=new Map(workspace.map(note=>[note.id,note]))
+        const projectNotes=all.filter(note=>note.folder===folder)
+        const resolved=new Map<string,Note>()
+        for(const diskNote of workspace)resolved.set(diskNote.id,{...diskNote,folder})
+        for(const localNote of projectNotes){
+          const diskNote=workspaceById.get(localNote.id)
+          resolved.set(localNote.id,diskNote&&diskNote.updated>localNote.updated?{...diskNote,folder}:localNote)
+        }
+        for(const note of resolved.values())await writeWorkspaceNote(path,note)
+        const readBackNotes=await readWorkspaceNotes(path)
+        for(const note of resolved.values()){
+          const readBack=readBackNotes.find(item=>item.id===note.id)
+          if(readBack&&JSON.stringify(readBack)===JSON.stringify(note))verifiedIds.push(note.id)
+          merged.set(note.id,note)
+        }
+      }
+    }catch(error){
+      console.warn('Project workspace sync failed',error)
+      workspaceSyncWarning=error instanceof Error?`项目工作区迁移未完成，未核对的笔记仍保留在本机。${error.message}`:'项目工作区迁移未完成，未核对的笔记仍保留在本机。'
+    }
+  }
+  const notes=[...merged.values()]
+  const diskIds=new Set(verifiedIds)
+  await setMany(notes.filter(note=>!diskIds.has(note.id)).map(note=>[note.id,note] as [string,Note]))
+  if(verifiedIds.length)await delMany(verifiedIds,db)
+  return notes.sort((a,b)=>b.updated-a.updated)
 }
-export const readNote=(id:string)=>get<Note>(id,db)
-export const save=(next:Note,before?:Note)=>db('readwrite',async store=>{
-  const disk=await promisifyRequest<Note|undefined>(store.get(next.id))
-  const result=mergeNote(disk,before,next)
-  const done=promisifyRequest(store.transaction)
-  store.put(result.note,next.id)
-  if(result.copy)store.add(result.copy,result.copy.id)
-  await done
-  return result
-})
-export const saveBatch=(notes:Note[])=>setMany(notes.map(n=>[n.id,n]),db)
+export async function readNote(id:string){
+  const localNote=await get<Note>(id,db)
+  if(localNote)return localNote
+  if(typeof window==='undefined'||!('__TAURI_INTERNALS__' in window))return undefined
+  for(const path of Object.values(projectPaths())){
+    if(typeof path!=='string'||!path)continue
+    try{
+      const note=await readWorkspaceNote(path,id)
+      if(note)return note
+    }catch{}
+  }
+  return undefined
+}
+async function saveOne(next:Note,before?:Note){
+  const path=typeof window!=='undefined'&&'__TAURI_INTERNALS__' in window?projectPaths()[next.folder]:undefined
+  if(path){
+    const disk=await readWorkspaceNote(path,next.id)
+    const result=mergeNote(disk,before,next)
+    await writeWorkspaceNote(path,result.note)
+    await del(next.id,db)
+    if(result.copy){
+      await writeWorkspaceNote(path,result.copy)
+      await del(result.copy.id,db)
+    }
+    const oldPath=before?.folder?projectPaths()[before.folder]:undefined
+    if(oldPath&&oldPath!==path)await removeWorkspaceNote(oldPath,next.id)
+    return result
+  }
+  return db('readwrite',async store=>{
+    const disk=await promisifyRequest<Note|undefined>(store.get(next.id))
+    const result=mergeNote(disk,before,next)
+    const done=promisifyRequest(store.transaction)
+    store.put(result.note,next.id)
+    if(result.copy)store.add(result.copy,result.copy.id)
+    await done
+    const oldPath=before?.folder?projectPaths()[before.folder]:undefined
+    if(oldPath&&!(before?.folder!==next.folder))await removeWorkspaceNote(oldPath,next.id)
+    return result
+  })
+}
+const saveQueues=new Map<string,Promise<unknown>>()
+export function save(next:Note,before?:Note){
+  const queued=(saveQueues.get(next.id)||Promise.resolve()).catch(()=>{}).then(()=>saveOne(next,before))
+  saveQueues.set(next.id,queued)
+  void queued.finally(()=>{if(saveQueues.get(next.id)===queued)saveQueues.delete(next.id)}).catch(()=>{})
+  return queued
+}
+export async function saveBatch(notes:Note[]){
+  const paths=typeof window!=='undefined'&&'__TAURI_INTERNALS__' in window?projectPaths():{}
+  const localNotes=notes.filter(note=>!paths[note.folder])
+  const fileNotes=notes.filter(note=>!!paths[note.folder])
+  if(localNotes.length)await setMany(localNotes.map(note=>[note.id,note]),db)
+  const migrated:string[]=[]
+  for(const note of fileNotes){
+    const path=paths[note.folder]
+    await writeWorkspaceNote(path,note)
+    if((await readWorkspaceNotes(path)).some(item=>item.id===note.id))migrated.push(note.id)
+  }
+  if(migrated.length)await delMany(migrated,db)
+}
 
 export function download(name:string, body:string){
   const url=URL.createObjectURL(new Blob([body],{type:'text/plain;charset=utf-8'}))
