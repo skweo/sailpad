@@ -4,6 +4,9 @@
   "description": "Sailpad — Local-first desktop notes with a block editor, infinite canvas, database views and LaTeX",
   "license": "MIT",
   "repository": "github:skweo/sailpad",
+  "bin": {
+    "sailpad": "./cli/sailpad.mjs"
+  },
   "engines": {
     "node": ">=24"
   },
@@ -11,6 +14,7 @@
     "dev": "vite --host 127.0.0.1 --port 5186 --strictPort",
     "build": "tsc --noEmit && vite build",
     "start": "node start.cjs --quiet",
+    "cli": "node cli/sailpad.mjs",
     "mcp": "node mcp/server.mjs",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",

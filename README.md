@@ -1,6 +1,6 @@
 # <img src="public/mark.svg" width="32" height="32" alt=""> Sailpad
 
-一款面向 Windows 的本地优先中文笔记应用。支持区块编辑、LaTeX、代码高亮、无限画布、Base 数据库和本地 MCP。
+一款面向 Windows 的本地优先中文笔记应用。支持区块编辑、LaTeX、代码高亮、无限画布、Base 数据库、本地 MCP 和命令行工具。
 
 [![CI](https://github.com/skweo/sailpad/actions/workflows/ci.yml/badge.svg)](https://github.com/skweo/sailpad/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-MIT-256249)](LICENSE)
 
@@ -49,6 +49,23 @@ npm run desktop:build
 ```
 
 安装包位于 `src-tauri/target/release/bundle/`，包括 NSIS 和 MSI。当前只构建 Windows x64。
+
+## 命令行
+
+CLI 直接读写项目工作区中的 Sailpad Markdown 笔记。需要 Node.js 24 或更高版本。
+
+```sh
+npm link
+sailpad list --workspace "D:\\Notes\\Embedded"
+sailpad search "二极管" --workspace "D:\\Notes\\Embedded"
+sailpad read "GPIO 输入与输出" --workspace "D:\\Notes\\Embedded"
+sailpad new --workspace "D:\\Notes\\Embedded" --title "待整理" --text "记录内容"
+sailpad append "待整理" --workspace "D:\\Notes\\Embedded" --text "补充内容"
+sailpad export --workspace "D:\\Notes\\Embedded" --format json --output backup.json
+```
+
+可以设置 `SAILPAD_WORKSPACE`，省去每次传入工作区路径。带 `--json` 的查询命令输出 JSON，便于脚本处理。
+`new` 和 `append` 会直接写入工作区文件，请先关闭正在运行的 Sailpad，避免与编辑中的笔记冲突。
 
 ## MCP 接入 Codex
 
