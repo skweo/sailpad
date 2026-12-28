@@ -1,7 +1,7 @@
 import type {Note} from './storage'
 
 export const prefix='#note-'
-export type Anchor={block?:number,node?:string}
+export type Anchor={block?:number,node?:string,fragment?:string}
 export type Passage=Anchor & {text:string,level?:number,links:string[]}
 export type Page={note:Note,title:string,kind:string,parts:Passage[]}
 export type Hit={page:Page,part?:Passage,score:number}
@@ -44,7 +44,10 @@ export function passages(note:Note){
       if(b.children)visit(b.children)
     }
   }
-  if(note.board){
+  if(note.diagram){
+    parts.push({text:note.diagram.name,links:[]})
+    for(const {id,label,detail,level} of note.diagram.nodes)parts.push({node:id,level,text:[label,detail].filter(Boolean).join(' · '),links:[]})
+  }else if(note.board){
     for(const {id,data} of note.board.nodes)parts.push({node:id,text:data.text,links:data.noteId?[data.noteId]:[]})
   }else if(note.base){
     for(const v of note.base.views||[])parts.push({text:v.name+' '+v.mode,links:[]})

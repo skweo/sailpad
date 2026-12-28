@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {FileText,Workflow,Table2,X,CornerDownLeft,Link2,ListTree,ArrowUpLeft,Plus,FolderOpen,Clock3} from 'lucide-react'
+import {FileCode2,Network,FileText,Workflow,Table2,X,CornerDownLeft,Link2,ListTree,ArrowUpLeft,Plus,FolderOpen,Clock3} from 'lucide-react'
 import type {BlockNoteEditor} from '@blocknote/core'
 import type {Note} from './storage'
 import {passages,search,type Page,type Anchor} from './knowledge'
@@ -9,7 +9,7 @@ import './navigation.css'
 export const pageOf=(note:Note):Page=>({note,title:titleOf(note),kind:kindOf(note),parts:passages(note)})
 export type Go=(n:Note,at?:Anchor)=>void
 export type Jump=Anchor & {id:string}
-const icon=(n:Note)=>n.base?<Table2/>:n.board?<Workflow/>:<FileText/>
+export const pageIcon=(n:Note)=>n.diagram?.kind==='web'?<FileCode2/>:n.diagram?<Network/>:n.base?<Table2/>:n.board?<Workflow/>:<FileText/>
 
 type TabProps={
   tabs:Note[],id?:string,go:Go,close:(n:Note)=>void,
@@ -48,7 +48,7 @@ export function Tabs({tabs,id,go,close,editing,edit,rename,onContextMenu}:TabPro
       onDragStart={e=>{setDragging(n.id);e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-sailpad-page',n.id)}}
       onDragEnd={()=>setDragging(undefined)}
       onAuxClick={e=>{if(e.button===1)close(n)}}>
-      {editing===n.id&&id===n.id?<input autoFocus aria-label={n.board?'画布标题':n.base?'Base 标题':'页面标题'}
+      {editing===n.id&&id===n.id?<input autoFocus aria-label={n.diagram?kindOf(n)+'标题':n.board?'画布标题':n.base?'Base 标题':'页面标题'}
         defaultValue={n.title} placeholder={titleOf(n)} onFocus={e=>e.currentTarget.select()}
         onBlur={e=>{if(e.currentTarget.value!==n.title)rename(e.currentTarget.value);edit()}}
         onKeyDown={e=>{
@@ -56,7 +56,7 @@ export function Tabs({tabs,id,go,close,editing,edit,rename,onContextMenu}:TabPro
           if(e.key==='Escape')e.currentTarget.value=n.title
           if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();e.currentTarget.blur()}
         }}/>:<button role="tab" aria-selected={n.id===id} title={n.folder+' / '+titleOf(n)}
-          onClick={()=>go(n)} onDoubleClick={()=>edit(n.id)}>{icon(n)}<span>{titleOf(n)}</span></button>}
+          onClick={()=>go(n)} onDoubleClick={()=>edit(n.id)}>{pageIcon(n)}<span>{titleOf(n)}</span></button>}
       <button title={'关闭标签「'+titleOf(n)+'」'} onClick={()=>close(n)}><X/></button>
     </div>)}
   </div>
@@ -121,17 +121,21 @@ export function Outline({pages,note,go}:{pages:Page[],note:Note,go:Go}){
   const incoming=pages.flatMap(page=>page.parts.filter(p=>p.links.includes(note.id)).map(part=>({page,part})))
   return <div className="outline">
     <div className="outline-name">{titleOf(note)}</div>
-    {!note.board&&!note.base&&<>
+    {note.diagram&&note.diagram.kind!=='web'&&<>
+      <h4><Network/>节点 · {note.diagram.nodes.length}</h4>
+      {note.diagram.nodes.map(({id,label,detail})=><button key={id} onClick={()=>go(note,{node:id})}>{label}<small>{detail}</small></button>)}
+    </>}
+    {(!note.diagram||note.diagram.kind==='web')&&!note.board&&!note.base&&<>
       <h4><ListTree/>目录</h4>
-      {!headings.length&&<p>添加标题后自动生成目录</p>}
-      {headings.map(p=><button key={p.block} style={{paddingLeft:8+12*(p.level!-1)}} onClick={()=>go(note,p)}>{p.text||'空标题'}</button>)}
+      {!headings.length&&<p>{note.diagram?'网页中没有标题':'添加标题后自动生成目录'}</p>}
+      {headings.map(p=><button key={p.node??p.block} style={{paddingLeft:8+12*(p.level!-1)}} onClick={()=>go(note,p)}>{p.text||'空标题'}</button>)}
     </>}
     <h4><ArrowUpLeft/>反向链接 · {incoming.length}</h4>
     {!incoming.length&&<p>还没有页面引用这里</p>}
     {incoming.map(({page,part},i)=><button key={i} onClick={()=>go(page.note,part)}>{page.title}<small>{part.text}</small></button>)}
     <h4><Link2/>链接到 · {outgoing.size}</h4>
     {pages.filter(p=>outgoing.has(p.note.id)).map(p=><button key={p.note.id} onClick={()=>go(p.note)}>{p.title}<small>{p.note.folder}</small></button>)}
-    {!outgoing.size&&<p>在正文输入 [[ 选择笔记</p>}
+    {!note.diagram&&!outgoing.size&&<p>在正文输入 [[ 选择笔记</p>}
   </div>
 }
 
@@ -162,10 +166,10 @@ export function SearchDialog({pages,go,close}:{pages:Page[],go:Go,close:()=>void
             move(next);more(Math.max(limit,next+1))
           }}/>
       </form>
-      <div className="scopes">{['','笔记','画布','Base'].map(k=><button key={k} aria-pressed={kind===k} onClick={()=>{filter(k);move(0);more(60)}}>{k||'全部'}</button>)}<small>{hits.length} 个结果</small></div>
+      <div className="scopes">{['','笔记','画布','架构图','网页','Base'].map(k=><button key={k} aria-pressed={kind===k} onClick={()=>{filter(k);move(0);more(60)}}>{k||'全部'}</button>)}<small>{hits.length} 个结果</small></div>
       <div className="hit-list">
       {hits.slice(0,limit).map(({page,part},i)=><button key={page.note.id+'-'+i} ref={i===cursor?active:null} aria-pressed={i===cursor} onClick={()=>go(page.note,part)}>
-        {icon(page.note)}<span>{snippet(page.title,query)}<small>{snippet(part?.text||page.note.tags||page.kind,query)}</small></span><small>{page.note.folder}</small>{i===cursor&&<CornerDownLeft/>}
+        {pageIcon(page.note)}<span>{snippet(page.title,query)}<small>{snippet(part?.text||page.note.tags||page.kind,query)}</small></span><small>{page.note.folder}</small>{i===cursor&&<CornerDownLeft/>}
       </button>)}
       {!hits.length&&<p>没有匹配的笔记</p>}
       {hits.length>limit&&<button onClick={()=>more(limit+60)}>更多结果</button>}
@@ -175,7 +179,7 @@ export function SearchDialog({pages,go,close}:{pages:Page[],go:Go,close:()=>void
 }
 
 export function TabPicker({pages,folders,folder,go,create,changeFolder,close}:{
-  pages:Page[],folders:string[],folder:string,go:Go,create:(kind:'page'|'board'|'base')=>void,changeFolder:(folder:string)=>void,close:()=>void
+  pages:Page[],folders:string[],folder:string,go:Go,create:(kind:'page'|'board'|'base'|'diagram')=>void,changeFolder:(folder:string)=>void,close:()=>void
 }){
   const [query,setQuery]=useState('')
   const [cursor,move]=useState(0)
@@ -212,11 +216,12 @@ export function TabPicker({pages,folders,folder,go,create,changeFolder,close}:{
         <button onClick={()=>create('page')}><Plus/><span>新建页面</span></button>
         <button onClick={()=>create('board')}><Workflow/><span>新建画布</span></button>
         <button onClick={()=>create('base')}><Table2/><span>新建 Base</span></button>
+        <button title="导入本地网页或 Archify 架构图" onClick={()=>create('diagram')}><FileCode2/><span>打开 HTML</span></button>
       </div>
       <div className="tab-picker-list">
-        {hits.map(({page,part},index)=><button key={page.note.id+'-'+(part?.block??'title')} ref={index===cursor?active:null} aria-pressed={index===cursor}
+        {hits.map(({page,part},index)=><button key={page.note.id+'-'+(part?.block??part?.node??'title')} ref={index===cursor?active:null} aria-pressed={index===cursor}
           onMouseEnter={()=>move(index)} onClick={()=>open(index)}>
-          {icon(page.note)}<span>{page.title}<small>{page.kind}{part?.text?' · '+part.text:''}</small></span>
+          {pageIcon(page.note)}<span>{page.title}<small>{page.kind}{part?.text?' · '+part.text:''}</small></span>
           {index===cursor&&<CornerDownLeft/>}
         </button>)}
         {!hits.length&&<p>{query?'没有匹配的页面':'这个项目还没有页面'}</p>}

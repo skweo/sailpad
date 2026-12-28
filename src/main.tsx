@@ -1,14 +1,16 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
-import {Tabs,Outline,SearchDialog,TabPicker,pageOf,useJump,type Jump,type Go} from './Navigation'
+import {HtmlView} from './ArchifyView'
+import {diagramName,readDiagram} from './archify'
+import {pageIcon,Tabs,Outline,SearchDialog,TabPicker,pageOf,useJump,type Jump,type Go} from './Navigation'
 import {Wiki} from './editor/Wiki'
 import {passages,prefix,wikiLinkBlock,type Anchor as JumpAnchor,type Page} from './knowledge'
 import {opposite,usePanes,type Side} from './panes'
 import {Divider,PaneScroll,SideStart} from './SplitView'
-import { Maximize2,Minimize2,PanelRight,ArrowLeftToLine,ArrowRightToLine,ListTree,Workflow,Table2,Sun,Moon,Settings,Pin,PinOff,FolderCog,FolderOpen,Archive,FolderMinus, Pencil, Copy, ExternalLink } from 'lucide-react'
+import { Maximize2,Minimize2,PanelRight,ArrowLeftToLine,ArrowRightToLine,ListTree,FileCode2,Workflow,Table2,Sun,Moon,Settings,Pin,PinOff,FolderCog,FolderOpen,Archive,FolderMinus, Pencil, Copy, ExternalLink } from 'lucide-react'
 import {PreferencesDialog,usePreferences} from './Preferences'
 import {ImportCSV} from './ImportCSV'
 import {Base} from './base/Base'
-import {defaults,titleOf} from './base/model'
+import {defaults,kindOf,titleOf} from './base/model'
 import {Folders} from './Folders'
 import {useMath} from './math/Math'
 import {formula,tokens} from './math/latex'
@@ -24,7 +26,7 @@ import {SelectionToolbar} from './editor/Tools'
 import { zh } from '@blocknote/core/locales'
 import type { BlockNoteEditor } from '@blocknote/core'
 import '@blocknote/mantine/style.css'
-import { ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Clock3, Download, Ellipsis, FileText, FolderClosed, FolderInput, Image as Picture, PanelLeft, Plus, Redo2, Search, Star, Trash2, Undo2, Upload, X } from 'lucide-react'
+import { ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Clock3, Download, Ellipsis, FolderClosed, FolderInput, Image as Picture, PanelLeft, Plus, Redo2, Search, Star, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { createNote, download, loadNotes, parseBackup, readNote, save, saveBatch, takeWorkspaceWarning, type Note } from './storage'
 import { Landscape } from './Landscape'
 import './style.css'
@@ -447,6 +449,8 @@ function App({initial}:{initial:Note[]}){
   type BoardActions={undo:()=>void,redo:()=>void}
   const boards={left:useRef<BoardActions|null>(null),right:useRef<BoardActions|null>(null)}
   const file=useRef<HTMLInputElement>(null)
+  const diagramInput=useRef<HTMLInputElement>(null)
+  const destination=useRef<{folder:string,side:Side}>(null)
   const newId=useRef('')
   const timer=useRef<number|undefined>(undefined)
   const notify=(message:string)=>{
@@ -489,7 +493,8 @@ function App({initial}:{initial:Note[]}){
   function publishMCPState(){
     publishing.current=publishing.current.then(async()=>{
       const notes=live.current
-      await mcp({kind:'state',format:'note-one/1',notes})
+      // The viewer and embedded fonts need not travel across the bridge on each edit.
+      await mcp({kind:'state',format:'note-one/1',notes:notes.map(n=>n.diagram?{...n,diagram:{name:n.diagram.name}}:n)})
       lastPublished.current=notes
     }).catch(()=>notify('MCP 笔记状态同步失败'))
     return publishing.current
@@ -514,6 +519,7 @@ function App({initial}:{initial:Note[]}){
   // A second command or keystroke may arrive before React renders the first.
   // Update the mounted editor and its body reference together in one turn.
   function writeBody(note:Note,body:Note['body'],append=false){
+    if(note.diagram)throw Error('HTML 预览为只读，请在笔记中添加内容')
     const sheet=Object.values(editors).find(ref=>ref.current?.id===note.id)?.current
     if(sheet?.id===note.id){
       if(sheet.base!==note.body)throw Error('编辑器正在同步，请稍后重试')
@@ -562,6 +568,7 @@ function App({initial}:{initial:Note[]}){
     if(command.op==='link_notes'){
       const target=noteByIdOrTitle(args.targetId??args.targetTitle)
       if(!target)throw Error('找不到要链接的目标笔记')
+      if(note.diagram||target.diagram)throw Error('HTML 预览为只读，请在笔记中插入链接')
       const writes:Promise<boolean>[]=[]
       const link=(from:Note,to:Note)=>writeBody(from,[{id:crypto.randomUUID(),...wikiLinkBlock(to.id,titleOf(to))} as never],true)
       if(!passages(note).some(part=>part.links.includes(target.id)))writes.push(link(note,target))
@@ -674,6 +681,43 @@ function App({initial}:{initial:Note[]}){
     select(n,side)
     newId.current=n.id
     if(board||base)setEditingTab(n.id)
+  }
+  function chooseHtml(folder=selectedFolder||current?.folder||folders[0]||'我的项目',side:Side=focused){
+    destination.current={folder,side}
+    diagramInput.current?.click()
+  }
+  async function importHtml(files:File[],folder:string,side:Side){
+    if(!files.length)return
+    let first:Note|undefined,failures=0,reason=''
+    for(const file of files){
+      try{
+        const {title,diagram}=await readDiagram(file)
+        const found=live.current.find(n=>!n.trash&&n.folder===folder&&n.diagram?.name===file.name&&n.diagram.html===diagram.html)
+        const note=found||{...createNote(folder,title),diagram}
+        if(!found){
+          await save(note)
+          replace(note)
+          channel.current?.postMessage(note.id)
+          scheduleAutoBackup()
+        }
+        first??=note
+      }catch(error){
+        failures++
+        reason=error instanceof Error?error.message:'HTML 保存失败'
+      }
+    }
+    if(first)select(first,side,undefined,true)
+    if(failures)notify((files.length>1?failures+' 个文件未导入 · ':'')+reason)
+    else if(first)notify((files.length>1?'已打开 '+files.length+' 个文件':'已打开'+kindOf(first))+' · '+folder)
+  }
+  function followHtml(folder:string,side:Side,href:string){
+    const key=diagramName(href)
+    if(!key){notify('仅支持项目内的 HTML 链接');return}
+    const targets=active.filter(n=>n.folder===folder&&n.diagram?.name.toLowerCase()===key)
+    if(!targets.length){notify('请先在当前项目导入 '+key);return}
+    if(targets.length>1){notify('项目中有多份同名 HTML，请从侧栏选择');return}
+    const hash=href.indexOf('#')
+    select(targets[0],side,hash>=0&&targets[0].diagram?.kind==='web'?{fragment:href.slice(hash+1)}:undefined)
   }
   function togglePin(noteId:string){
     const note=live.current.find(n=>n.id===noteId&&!n.trash)
@@ -813,7 +857,15 @@ function App({initial}:{initial:Note[]}){
     const open:Go=(note,anchor)=>select(note,side,anchor)
     const savePage=(p:Partial<Note>,source?:OpenSheet)=>{if(id)patch(p,source,id)}
     const create=(folder=current?.folder||selectedFolder||leftNote?.folder||folders[0]||'我的项目',board=false,base=false,favorite=false)=>add(folder,board,base,favorite,side)
+    const folder=current?.folder||selectedFolder||leftNote?.folder||folders[0]||'我的项目'
     function dropPage(e:React.DragEvent){
+      const files=Array.from(e.dataTransfer.files)
+      if(files.some(f=>/\.html?$/i.test(f.name))){
+        e.preventDefault()
+        e.stopPropagation()
+        void importHtml(files,folder,side)
+        return
+      }
       const key=e.dataTransfer.getData('application/x-sailpad-page')
       if(!key)return
       e.preventDefault()
@@ -828,6 +880,13 @@ function App({initial}:{initial:Note[]}){
       role="region" aria-label={right?'右栏':'左栏'} data-focused={side===focused}
       onPointerDownCapture={()=>{if(side!==focused)panes.focus(side)}} onFocusCapture={()=>{if(side!==focused)panes.focus(side)}}
       onDragOverCapture={e=>{
+        if(Array.from(e.dataTransfer.items).some(item=>item.kind==='file'&&item.type==='text/html')){
+          e.preventDefault()
+          e.stopPropagation()
+          e.dataTransfer.dropEffect='copy'
+          e.currentTarget.classList.add('drop-page')
+          return
+        }
         if(!e.dataTransfer.types.includes('application/x-sailpad-page'))return
         e.preventDefault()
         e.stopPropagation()
@@ -863,16 +922,19 @@ function App({initial}:{initial:Note[]}){
           {menu===side&&<div className="menu" role="menu">
             {!desktop&&<button role="menuitem" onClick={()=>{toggleTheme();setMenu(false)}}>{theme==='dark'?<Sun/>:<Moon/>}{themeLabel}</button>}
             {current&&<>
-              {!desktop&&!current.base&&<>
+              {!desktop&&!current.base&&!current.diagram&&<>
                 <button role="menuitem" onClick={()=>{undo();setMenu(false)}}><Undo2/>{current.board?'撤销画布操作':'撤销正文编辑'}</button>
                 <button role="menuitem" onClick={()=>{redo();setMenu(false)}}><Redo2/>{current.board?'重做画布操作':'重做正文编辑'}</button>
               </>}
               {!desktop&&!right&&<button role="menuitem" onClick={()=>{toggleOutline();setMenu(false)}}><ListTree/>{outlineLabel}</button>}
               <button role="menuitem" onClick={()=>{savePage({favorite:!current.favorite});setMenu(false)}}><Star className={current.favorite?'star':''}/>{current.favorite?'取消收藏':'收藏页面'}</button>
               <div className="menu-divider"/>
-              {!current.board&&!current.base&&<button role="menuitem" onClick={()=>{savePage({cover:!current.cover});setMenu(false)}}><Picture/>{current.cover?'移除封面':'添加山水封面'}</button>}
+              {!current.diagram&&!current.board&&!current.base&&<button role="menuitem" onClick={()=>{savePage({cover:!current.cover});setMenu(false)}}><Picture/>{current.cover?'移除封面':'添加山水封面'}</button>}
               <button role="menuitem" onClick={()=>{show('移动到项目');setMenu(false)}}><FolderInput/>移动到项目</button>
-              {current.base?<button role="menuitem" onClick={()=>{show('备份与导入');setMenu(false)}}><Download/>备份全部数据</button>:current.board?<button role="menuitem" onClick={()=>{
+              {current.diagram?<button role="menuitem" onClick={()=>{
+                download(current.diagram!.name,current.diagram!.html)
+                setMenu(false)
+              }}><Download/>导出原始 HTML</button>:current.base?<button role="menuitem" onClick={()=>{show('备份与导入');setMenu(false)}}><Download/>备份全部数据</button>:current.board?<button role="menuitem" onClick={()=>{
                 const links=new Set(current.board?.nodes.map(n=>n.data.noteId))
                 download(titleOf(current)+'.json',JSON.stringify({format:'note-one/1',notes:[current,...active.filter(n=>links.has(n.id))]}))
                 setMenu(false)
@@ -894,10 +956,15 @@ function App({initial}:{initial:Note[]}){
       {tool==='outline'&&leftNote?<Outline pages={pages} note={leftNote}
         go={(note,anchor)=>select(note,note.id===leftNote.id?'left':'right',anchor)}/>:
         tool?<SideStart pages={pages} leftId={leftNote?.id} go={(n,at)=>select(n,'right',at,true)}
-          create={()=>create()} outline={()=>panes.display('outline')} cancel={panes.dismiss}/>:
+          create={()=>create()} diagram={()=>chooseHtml(folder,side)} outline={()=>panes.display('outline')} cancel={panes.dismiss}/>:
+        current?.diagram?<HtmlView key={current.id} id={current.id} positions={scrollPositions.current} diagram={current.diagram} theme={theme} jump={jump}
+          search={()=>{panes.focus(side);show('搜索笔记')}} split={panes.toggle}
+          drop={files=>void importHtml(files,folder,side)}
+          activate={()=>{panes.focus(side);setMenu(false);setContextMenu(null)}}
+          follow={href=>followHtml(current.folder,side,href)}/>:
         <PaneScroll id={id} key={id+'-'+(revision[id||'']||0)} positions={scrollPositions.current}>
         {current?.base?<Base owner={current} config={current.base} notes={active} save={base=>savePage({base})} update={storeNote} open={open} create={create}/>:current?.board?<Suspense fallback={<div className="empty">正在打开画布…</div>}>
-          <Canvas jump={jump} theme={theme} initial={current.board} save={board=>savePage({board})} actions={boardActions} notes={active.filter(n=>!n.board&&!n.base)} open={open}/>
+          <Canvas jump={jump} theme={theme} initial={current.board} save={board=>savePage({board})} actions={boardActions} notes={active.filter(n=>!n.board&&!n.base&&!n.diagram)} open={open}/>
         </Suspense>:current?<Sheet pages={pages} go={open} jump={jump} create={title=>{
           const linked=createNote(current.folder,title)
           storeNote(linked)
@@ -909,19 +976,26 @@ function App({initial}:{initial:Note[]}){
     </div>
   }
   return <div className={'app '+theme+' '+settings.classes+(desktop?' desktop':'')+(split?' split':'')+(hidden?' compact':'')}>
+    <input ref={diagramInput} hidden type="file" accept=".html,.htm" multiple aria-label="选择网页或 Archify 架构图" onChange={e=>{
+      const target=destination.current
+      const files=Array.from(e.currentTarget.files||[])
+      e.currentTarget.value=''
+      if(target)void importHtml(files,target.folder,target.side)
+    }}/>
     {desktop?<TitleBar hidden={hidden} modalOpen={!!modal} toggleSidebar={toggleSidebar} back={navigate('back')} forward={navigate('forward')} onError={notify}
       menus={{
         文件:[
           {label:'新建页面',shortcut:'Ctrl Alt N',run:()=>add()},
           {label:'新建画布',run:()=>add(undefined,true)},
           {label:'新建 Base',run:()=>add(undefined,false,true)},
+          {label:'打开 HTML…',run:()=>chooseHtml()},
           {label:'新建项目',run:()=>show('新建项目')},
           {label:'备份与导入',run:()=>show('备份与导入')},
           {label:'设置',shortcut:'Ctrl ,',run:()=>show('设置')}
         ],
         编辑:[
-          {label:'撤销',run:undo,disabled:!current||!!current.base},
-          {label:'重做',run:redo,disabled:!current||!!current.base}
+          {label:'撤销',run:undo,disabled:!current||!!current.base||!!current.diagram},
+          {label:'重做',run:redo,disabled:!current||!!current.base||!!current.diagram}
         ],
         视图:[
           {label:hidden?'展开侧栏':'收起侧栏',shortcut:'Ctrl \\',run:toggleSidebar},
@@ -970,7 +1044,7 @@ function App({initial}:{initial:Note[]}){
               onDragLeave={e=>e.currentTarget.classList.remove('drop-target')}
               onDrop={e=>{e.preventDefault();e.stopPropagation();e.currentTarget.classList.remove('drop-target');const after=e.clientY>e.currentTarget.getBoundingClientRect().top+e.currentTarget.getBoundingClientRect().height/2;handleSidebarDrop(e,{type:'note',folder,noteId:n.id,after})}}>
               <button className={'doc '+(n.id===id?'active':'')} title={title} aria-current={n.id===id?'page':undefined} onClick={e=>e.altKey?select(n,'right',undefined,true):select(n)}>
-                {n.base?<Table2/>:n.board?<Workflow/>:<FileText/>}<span>{title}</span>{n.board&&<small>画布</small>}
+                {pageIcon(n)}<span>{title}</span>{n.board&&<small>画布</small>}
               </button>
               <div className="doc-actions">
                 <button title={pin} aria-label={pin+'「'+title+'」'} aria-pressed={!!n.pinnedAt}
@@ -999,6 +1073,7 @@ function App({initial}:{initial:Note[]}){
         const folder=tabPickerFolder||current?.folder||selectedFolder||folders[0]||'我的项目'
         setTabPickerOpen(false)
         if(kind==='page')add(folder)
+        else if(kind==='diagram')chooseHtml(folder,'left')
         else if(kind==='board')add(folder,true)
         else add(folder,false,true)
       }} close={()=>setTabPickerOpen(false)}/>}
@@ -1006,7 +1081,7 @@ function App({initial}:{initial:Note[]}){
       <PreferencesDialog initial={modal} settings={settings} close={()=>show(null)}
         folders={<Folders notes={notes}/>} trash={<>
           {notes.filter(note=>note.trash).map(note=><button className="settings-trash-item" key={note.id} onClick={()=>{storeNote({...note,trash:false});select(note)}}>
-            {note.base?<Table2/>:note.board?<Workflow/>:<FileText/>}<span>{titleOf(note)}</span><small>{note.folder}</small><ArchiveRestore/>恢复
+            {pageIcon(note)}<span>{titleOf(note)}</span><small>{note.folder}</small><ArchiveRestore/>恢复
           </button>)}
           {!notes.some(note=>note.trash)&&<p>回收站是空的</p>}
         </>} transfer={<>
@@ -1056,7 +1131,7 @@ function App({initial}:{initial:Note[]}){
           {results.map(n=><button key={n.id} onClick={()=>{
             if(n.trash)storeNote({...n,trash:false})
             select(n)
-          }}>{n.base?<Table2/>:n.board?<Workflow/>:<FileText/>}<span>{titleOf(n)}</span><small>{n.folder}</small>{n.trash&&<><ArchiveRestore/>恢复</>}</button>)}
+          }}>{pageIcon(n)}<span>{titleOf(n)}</span><small>{n.folder}</small>{n.trash&&<><ArchiveRestore/>恢复</>}</button>)}
           {!results.length&&!folderDialog&&<p>点击笔记右上角的星标即可收藏</p>}
       </section>
     </div>}
@@ -1066,11 +1141,12 @@ function App({initial}:{initial:Note[]}){
       const archived=sidebarOrder.archivedFolders.includes(folder)
       const workspace=sidebarOrder.projectPaths[folder]
       const close=()=>setContextMenu(null)
-      return <div className="context-menu context-menu-project" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-390))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
+      return <div className="context-menu context-menu-project" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-430))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
         <div className="context-menu-head"><div className="context-menu-heading"><span className="context-menu-icon"><FolderOpen/></span><span><strong>{folder}</strong><small>项目</small></span></div><button className="context-menu-close" aria-label="关闭菜单" onClick={close}><X/></button></div>
         <div className="context-menu-label">项目操作</div>
         <button onClick={()=>{selectProject(folder);setExpanded(old=>old.includes(folder)?old:[...old,folder]);add(folder);close()}}><Plus/><span>新建页面</span><kbd>Ctrl Alt N</kbd></button>
         <button onClick={()=>{selectProject(folder);setExpanded(old=>old.includes(folder)?old:[...old,folder]);close()}}><FolderOpen/><span>打开项目</span></button>
+        <button onClick={()=>{close();chooseHtml(folder)}}><FileCode2/><span>打开 HTML…</span></button>
         <button onClick={()=>{setRenameDraft(folder);setRenameProject(folder);close()}}><Pencil/><span>重命名项目</span></button>
         <button onClick={()=>toggleProjectPin(folder)}>{pinned?<PinOff/>:<Pin/>}<span>{pinned?'取消置顶项目':'置顶项目'}</span></button>
         <button onClick={()=>{selectProject(folder);close();show('项目设置')}}><FolderCog/><span>项目设置</span></button>
@@ -1084,19 +1160,21 @@ function App({initial}:{initial:Note[]}){
     {contextMenu?.kind==='note'&&(()=>{
       const note=live.current.find(item=>item.id===contextMenu.noteId)
       if(!note)return null
+      const label=note.diagram||note.board||note.base?kindOf(note):'页面'
       const pinned=!!note.pinnedAt
       const close=()=>setContextMenu(null)
       return <div className="context-menu context-menu-note" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-370))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
-        <div className="context-menu-head"><div className="context-menu-heading"><span className="context-menu-icon">{note.board?<Workflow/>:note.base?<Table2/>:<FileText/>}</span><span><strong>{titleOf(note)}</strong><small>{note.folder} · {note.board?'画布':note.base?'Base':'页面'}</small></span></div><button className="context-menu-close" aria-label="关闭菜单" onClick={close}><X/></button></div>
-        <div className="context-menu-label">{note.board?'画布操作':note.base?'Base 操作':'页面操作'}</div>
-        <button onClick={()=>{select(note);close()}}><ExternalLink/><span>打开{note.board?'画布':note.base?'Base':'页面'}</span></button>
+        <div className="context-menu-head"><div className="context-menu-heading"><span className="context-menu-icon">{pageIcon(note)}</span><span><strong>{titleOf(note)}</strong><small>{note.folder} · {label}</small></span></div><button className="context-menu-close" aria-label="关闭菜单" onClick={close}><X/></button></div>
+        <div className="context-menu-label">{label}操作</div>
+        <button onClick={()=>{select(note);close()}}><ExternalLink/><span>打开{label}</span></button>
         {rightId===note.id?<button onClick={()=>{select(note,'left',undefined,true);close()}}><ArrowLeftToLine/><span>移到左栏</span></button>:
           <button onClick={()=>{select(note,'right',undefined,true);close()}}><ArrowRightToLine/><span>在右侧打开</span><kbd>Alt 点击</kbd></button>}
-        <button onClick={()=>togglePin(note.id)}>{pinned?<PinOff/>:<Pin/>}<span>{pinned?'取消置顶':`置顶${note.board?'画布':note.base?'Base':'页面'}`}</span></button>
+        <button onClick={()=>togglePin(note.id)}>{pinned?<PinOff/>:<Pin/>}<span>{pinned?'取消置顶':`置顶${label}`}</span></button>
         <button onClick={()=>{close();select(note);show('移动到项目')}}><FolderInput/><span>移动到项目</span></button>
         {note.board&&<button onClick={()=>{const links=new Set(note.board?.nodes.map(node=>node.data.noteId));download(titleOf(note)+'.json',JSON.stringify({format:'note-one/1',notes:[note,...active.filter(item=>links.has(item.id))]}));close()}}><Download/><span>导出画布与引用笔记</span></button>}
         {note.base&&<button onClick={()=>{close();show('备份与导入')}}><Download/><span>备份 Base 数据</span></button>}
-        {!note.board&&!note.base&&<button onClick={()=>{storeNote({...note,cover:!note.cover,updated:Date.now()});close()}}><Picture/><span>{note.cover?'移除封面':'添加封面'}</span></button>}
+        {note.diagram&&<button onClick={()=>{download(note.diagram!.name,note.diagram!.html);close()}}><Download/><span>导出原始 HTML</span></button>}
+        {!note.diagram&&!note.board&&!note.base&&<button onClick={()=>{storeNote({...note,cover:!note.cover,updated:Date.now()});close()}}><Picture/><span>{note.cover?'移除封面':'添加封面'}</span></button>}
         {contextMenu.selectedText&&<button onClick={()=>{void copyText(contextMenu.selectedText!,'已复制选中内容');close()}}><Copy/><span>复制选中内容</span></button>}
         <button onClick={()=>{void copyText(titleOf(note),'已复制页面标题');close()}}><Copy/><span>复制页面标题</span></button>
         <div className="context-separator"/>
@@ -1111,7 +1189,7 @@ function App({initial}:{initial:Note[]}){
       const index=tabs.findIndex(item=>item.id===note.id)
       const close=()=>setContextMenu(null)
       return <div className="context-menu context-menu-tab" style={{left:Math.max(8,Math.min(contextMenu.x,window.innerWidth-276)),top:Math.max(8,Math.min(contextMenu.y,window.innerHeight-290))}} role="menu" onPointerDown={e=>e.stopPropagation()}>
-        <div className="context-menu-head"><div className="context-menu-heading"><span className="context-menu-icon"><FileText/></span><span><strong>{titleOf(note)}</strong><small>标签页</small></span></div><button className="context-menu-close" aria-label="关闭菜单" onClick={close}><X/></button></div>
+        <div className="context-menu-head"><div className="context-menu-heading"><span className="context-menu-icon">{pageIcon(note)}</span><span><strong>{titleOf(note)}</strong><small>标签页</small></span></div><button className="context-menu-close" aria-label="关闭菜单" onClick={close}><X/></button></div>
         <button onClick={()=>{select(note);close()}}><ExternalLink/><span>切换到此标签</span></button>
         <button onClick={()=>{select(note);setEditingTab(note.id);close()}}><Pencil/><span>重命名</span></button>
         <button onClick={()=>{select(note,opposite(side),undefined,true);close()}}>{side==='left'?<ArrowRightToLine/>:<ArrowLeftToLine/>}<span>{side==='left'?'移到右栏':'移到左栏'}</span></button>

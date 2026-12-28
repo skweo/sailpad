@@ -49,7 +49,7 @@
 .app .tab-picker form{margin:0 0 8px}
 .app .tab-picker form input{height:38px;padding:0 11px;background:var(--surface);border-color:var(--line);color:var(--fg);font-size:13px}
 .app .tab-picker form input:focus{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent)}
-.tab-picker-create{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:0 0 9px;border-bottom:1px solid var(--line)}
+.tab-picker-create{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding:0 0 9px;border-bottom:1px solid var(--line)}
 .app .tab-picker-create button{height:34px;justify-content:flex-start;gap:7px;padding:0 9px;border:1px solid transparent;background:var(--surface);color:var(--fg);font-size:12.5px}
 .app .tab-picker-create button:hover{background:var(--chip);color:var(--accent);translate:none}
 .tab-picker-create svg{width:15px;height:15px;color:var(--accent)}

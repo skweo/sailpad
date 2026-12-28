@@ -1,7 +1,7 @@
 import {useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react'
-import {CornerDownLeft,FileText,ListTree,Plus,Search,Table2,Workflow} from 'lucide-react'
+import {CornerDownLeft,ListTree,FileCode2,Plus,Search} from 'lucide-react'
 import {search,type Page} from './knowledge'
-import type {Go} from './Navigation'
+import {pageIcon,type Go} from './Navigation'
 import './split.css'
 
 export function PaneScroll({id,positions,children}:{id?:string,positions:Map<string,number>,children:ReactNode}){
@@ -61,8 +61,8 @@ export function Divider(){
     }}/>
 }
 
-export function SideStart({pages,leftId,go,create,outline,cancel}:{
-  pages:Page[],leftId?:string,go:Go,create:()=>void,outline:()=>void,cancel:()=>void
+export function SideStart({pages,leftId,go,create,diagram,outline,cancel}:{
+  pages:Page[],leftId?:string,go:Go,create:()=>void,diagram:()=>void,outline:()=>void,cancel:()=>void
 }){
   const [query,type]=useState('')
   const [index,choose]=useState(0)
@@ -79,7 +79,7 @@ export function SideStart({pages,leftId,go,create,outline,cancel}:{
   useLayoutEffect(()=>{row.current?.scrollIntoView({block:'nearest'})},[cursor])
   return <div className="side-start">
     <div className="side-search">
-      <Search/><input autoFocus aria-label="在右侧打开页面" placeholder="搜索笔记、画布或 Base" value={query}
+      <Search/><input autoFocus aria-label="在右侧打开页面" placeholder="搜索所有页面" value={query}
         onChange={e=>{type(e.target.value);choose(0)}}
         onKeyDown={e=>{
           if(e.nativeEvent.isComposing)return
@@ -94,12 +94,13 @@ export function SideStart({pages,leftId,go,create,outline,cancel}:{
     </div>
     {!query&&<div className="side-shortcuts">
       <button onClick={create}><Plus/>新建笔记</button>
+      <button onClick={diagram} title="导入本地网页或 Archify 架构图"><FileCode2/>打开 HTML</button>
       <button onClick={outline} disabled={!leftId}><ListTree/>目录与反向链接</button>
     </div>}
     <div className="side-label">{query?'搜索结果':'最近编辑'}</div>
     {hits.map(({page,part},i)=><button key={page.note.id} className="side-result" ref={cursor===i?row:null}
       aria-pressed={cursor===i} onMouseMove={()=>{if(i!==index)choose(i)}} onClick={()=>go(page.note,part)}>
-      {page.note.board?<Workflow/>:page.note.base?<Table2/>:<FileText/>}
+      {pageIcon(page.note)}
       <span>{page.title}<small>{page.note.folder}{part?.text?' · '+part.text:''}</small></span>
       {cursor===i&&<CornerDownLeft/>}
     </button>)}

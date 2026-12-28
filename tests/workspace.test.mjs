@@ -1,12 +1,47 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mergeNote} from '../src/merge.ts'
+import {diagramName,readDiagram} from '../src/archify.ts'
 import {passages,search,remapLinks,wikiLinkBlock} from '../src/knowledge.ts'
-import {relationIndex} from '../src/base/model.ts'
+import {kindOf,relationIndex} from '../src/base/model.ts'
 import {addBranch,arrangeGrid,autoGroupAdjacent,layoutTopics,linkGraph,card,normaliseEmojiCards,readBoard,refreshGroupBounds} from '../src/graph.ts'
 
 const original={id:'a',title:'原文',body:[{type:'paragraph',content:'起点'}],updated:1,folder:'工作',trash:false}
 const edited={...original,body:[{type:'paragraph',content:'保存的文字'}],updated:2}
+
+test('diagram navigation only resolves sibling HTML names',()=>{
+  assert.equal(diagramName('./Child.HTML?theme=dark#focus=part'),'child.html')
+  assert.equal(diagramName('%E5%9B%BE.htm'),'图.htm')
+  for(const value of ['../other.html','..%2Fother.html','file:///other.html','https://example.org/other.html','%zz.html','other.txt']){
+    assert.equal(diagramName(value),undefined)
+  }
+})
+
+test('diagram search targets nodes and excludes viewer scripts',()=>{
+  const note={...original,diagram:{name:'layout.html',html:'viewer-source',nodes:[{id:'port',label:'接口',detail:'总线连接'}]}}
+  const pages=[{title:note.title,note,kind:'架构图',parts:passages(note)}]
+  assert.equal(search(pages,'总线','架构图')[0].part.node,'port')
+  assert.equal(search(pages,'layout.html').length,1)
+  assert.equal(search(pages,'viewer-source').length,0)
+})
+
+test('HTML search indexes sections and text without scripts or markup',()=>{
+  const note={...original,diagram:{name:'manual.htm',kind:'web',html:'<script>privateCode()</script>',nodes:[
+    {id:'0',label:'快速入门',level:2,detail:''},{id:'1',label:'端口说明',detail:''}
+  ]}}
+  assert.equal(kindOf(note),'网页')
+  const pages=[{title:note.title,note,kind:kindOf(note),parts:passages(note)}]
+  assert.equal(search(pages,'入门','网页')[0].part.level,2)
+  assert.equal(search(pages,'端口','网页')[0].part.node,'1')
+  assert.equal(search(pages,'privateCode').length,0)
+  assert.equal(search(pages,'manual','架构图').length,0)
+})
+test('HTML import rejects empty, oversized and unsupported documents',async()=>{
+  await assert.rejects(readDiagram(new File([], 'empty.html')),/文件为空/)
+  await assert.rejects(readDiagram(new File(['hello'], 'text.txt')),/请选择/)
+  await assert.rejects(readDiagram({name:'large.htm',size:16*1024*1024+1}),/16 MB/)
+  await assert.rejects(readDiagram(new File([new Uint8Array([255])], 'invalid.html')),/UTF-8/)
+})
 
 test('cross-tab edits merge independent fields, preserving newer content and timestamps',()=>{
   const {note,copy}=mergeNote(edited,original,{...original,title:'改名'})

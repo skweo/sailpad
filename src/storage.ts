@@ -1,3 +1,4 @@
+import {parseDiagram,type Diagram} from './archify'
 import {remapLinks} from './knowledge'
 import { createStore, del, delMany, get, promisifyRequest, setMany, values } from 'idb-keyval'
 import {mergeNote} from './merge'
@@ -21,6 +22,7 @@ export type Note = {
   body: PartialBlock[]
   folded?:string[]
   board?:Board
+  diagram?:Diagram
 }
 
 export function createNote(folder:string, title='', body:PartialBlock[]=[{type:'paragraph'}]):Note {
@@ -208,6 +210,10 @@ export function parseBackup(json:string):Note[]{
     if(n.pinnedAt!==undefined&&(!Number.isSafeInteger(n.pinnedAt)||n.pinnedAt<0))throw Error()
     if(n.tags!==undefined&&typeof n.tags!=='string')throw Error()
     if(n.base&&(n.board||!validBase(n.base)))throw Error()
+    if(n.diagram!==undefined){
+      if(n.base||n.board||!n.diagram||typeof n.diagram.name!=='string'||typeof n.diagram.html!=='string')throw Error()
+      n.diagram=parseDiagram(n.diagram.name,n.diagram.html).diagram
+    }
     if(n.relations!==undefined){
       if(!n.base||!Array.isArray(n.relations))throw Error()
       n.relations=n.relations.flatMap(r=>{

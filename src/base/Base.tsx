@@ -1,7 +1,8 @@
 import {Relations} from './Relations'
 import {relationIndex,titleOf} from './model'
 import {useState,useMemo} from 'react'
-import {Table2,Settings2,ArrowUpRight,X,Pencil,ArrowUpDown,Layers,Filter,List,Search,Plus,FileText,Star,Workflow,Paperclip,Check} from 'lucide-react'
+import {pageIcon} from '../Navigation'
+import {Settings2,ArrowUpRight,X,Pencil,ArrowUpDown,Layers,Filter,List,Search,Plus,Star,Paperclip,Check} from 'lucide-react'
 import {icons,ViewPanel} from './ViewPanel'
 import {MoreViews,summary} from './MoreViews'
 import {extractText} from '../storage'
@@ -68,7 +69,6 @@ export function Base({owner,notes,config,save,update,open,create}:Props){
     return value(r,k)
   }
   function link(r:Entry){
-    const Icon=r.attachment?Paperclip:r.note.base?Table2:r.note.board?Workflow:FileText
     if(c.editable&&!r.attachment&&rename===r.id)return <input key={r.id} className="rename" aria-label="编辑页面名称" autoFocus defaultValue={r.note.title}
       onFocus={e=>e.target.select()} onBlur={e=>{
         if(e.target.dataset.cancel!=='yes'&&r.note.title!==e.target.value)updateRow(r,{title:e.target.value})
@@ -80,8 +80,8 @@ export function Base({owner,notes,config,save,update,open,create}:Props){
       }}/>
     return <div className="title-link">
       <button className="itemLink" title={r.attachment?'打开所属页面 · '+r.note.title:r.name}
-        onClick={()=>c.opening==='整页'?open(r.note):peek(r.note.id)}>
-        {c.icons&&<Icon/>}<span>{r.name}</span>
+        onClick={()=>c.opening==='整页'||r.note.diagram?open(r.note):peek(r.note.id)}>
+        {c.icons&&(r.attachment?<Paperclip/>:pageIcon(r.note))}<span>{r.name}</span>
       </button>
       {c.editable&&!r.attachment&&<button title={'重命名 '+r.name} onClick={()=>edit(r.id)}><Pencil/></button>}
     </div>
@@ -99,7 +99,7 @@ export function Base({owner,notes,config,save,update,open,create}:Props){
     if(r&&!r.attachment&&group!=='类型')updateRow(r,group==='笔记本'?{folder:name}:{favorite:name==='已收藏'})
     setDrag(undefined)
   }
-  const limited=c.source==='仅附件'||['图片','附件'].includes(c.kind)
+  const limited=c.source==='仅附件'||['图片','附件','架构图','网页'].includes(c.kind)
   const grouped=['表格','列表','画廊','卡片','看板'].includes(c.mode)
   return <div className="base" onKeyDown={e=>{if(e.key==='Escape')close()}}>
     <div className="view-tabs" role="tablist" aria-label="数据库视图">
@@ -130,7 +130,7 @@ export function Base({owner,notes,config,save,update,open,create}:Props){
       {panel==='排序'&&<>{options('排序依据','sort',['名称',...columns])}<button onClick={()=>setConfig({reverse:!c.reverse})}>{c.reverse?'降序':'升序'}<ArrowUpDown/></button></>}
       {panel==='分组'&&options('分组依据','group',cards||c.mode==='图表'?['类型','笔记本','收藏']:['无','类型','笔记本','收藏'])}
       {panel==='筛选'&&<>
-        {options('文件类型','kind',['笔记','画布','Base','图片','附件'],'全部类型')}
+        {options('文件类型','kind',['笔记','画布','架构图','网页','Base','图片','附件'],'全部类型')}
         {options('所在项目','folder',folders,'全部项目')}
         <label><input type="checkbox" checked={c.favorite} onChange={e=>setConfig({favorite:e.target.checked})}/>仅收藏</label>
       </>}
@@ -146,7 +146,7 @@ export function Base({owner,notes,config,save,update,open,create}:Props){
       onDragOver={e=>{if(drag)e.preventDefault()}} onDrop={e=>{e.preventDefault();drop(title)}}>
       <div className="lane-head"><strong>{title}</strong><small>{items.length}</small></div>
       {items.map(tile)}
-      {!limited&&!(group==='类型'&&['附件','图片'].includes(title))&&<button onClick={()=>{
+      {!limited&&!(group==='类型'&&['附件','图片','架构图','网页'].includes(title))&&<button onClick={()=>{
         const kind=group==='类型'?title:c.kind
         create(group==='笔记本'?title:c.folder||undefined,kind==='画布',kind==='Base',group==='收藏'?title==='已收藏':c.favorite)
       }}><Plus/>新建页面</button>}
