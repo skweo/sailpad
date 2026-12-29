@@ -2,11 +2,11 @@
 html,body,#root{width:100%;height:100%;overflow:hidden}
 :root{font-family:Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:#242d29;background:white;--ink:#245e49;--muted:#838b86;--line:#e7ebe7;--hover:#edf0ec}
 .app{display:flex;height:100dvh;min-width:800px;min-height:0;overflow:hidden;font-size:14px;line-height:1.5}
-.app :where(aside,header,section,.empty) button{font:inherit;border:none;background:none;color:inherit;cursor:pointer;display:flex;align-items:center;gap:11px;padding:0 12px;height:38px;border-radius:7px;white-space:nowrap;text-align:left}
-.app :where(aside,header,section,.empty) button:hover{background:var(--hover);translate:0 -1px}
-.app :where(aside,header,section,.empty,.meta) svg{flex:none;width:18px;height:18px;stroke-width:1.7}
+.app :where(aside,header,section[role=dialog],.empty) button{font:inherit;border:none;background:none;color:inherit;cursor:pointer;display:flex;align-items:center;gap:11px;padding:0 12px;height:38px;border-radius:7px;white-space:nowrap;text-align:left}
+.app :where(aside,header,section[role=dialog],.empty) button:hover{background:var(--hover);translate:0 -1px}
+.app :where(aside,header,section[role=dialog],.empty,.meta) svg{flex:none;width:18px;height:18px;stroke-width:1.7}
 .app button:focus-visible{outline:2px solid #4b9980}
-.app :where(aside,section) button{width:100%}
+.app :where(aside,section[role=dialog]) button{width:100%}
 .app button.new{background:var(--ink);color:#fff;font-weight:500}
 .app button.new:hover{background:#174735;box-shadow:0 5px 14px #17473526}
 .app button:disabled{opacity:.5}
@@ -35,7 +35,7 @@ nav{overflow:auto;flex:1}
 .doc svg{width:16px!important;color:#8b958e}
 .app .doc.active,.app .doc.active:hover{background:#e1ede5;color:#20583f;font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}
 .doc.active svg{color:#37745b}
-.app :where(aside,header,section) button span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.app :where(aside,header,section[role=dialog]) button span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 footer{padding-top:12px;border-top:1px solid #e3e8e3;color:#646c66}
 main{min-width:0;min-height:0;flex:1;display:flex;flex-direction:column}
 .sidebar-toggle{position:fixed;left:10px;top:10px;z-index:60;width:32px;height:32px;display:flex;align-items:center;justify-content:center;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--hint);cursor:pointer}
@@ -75,8 +75,9 @@ article input[type=checkbox]{accent-color:var(--ink)}
 .bn-side-menu{padding-right:7px}
 .ProseMirror-dropcursor-block{background-color:#308e69!important;height:3px!important}
 .overlay{position:fixed;inset:0;z-index:3000;display:flex;align-items:flex-start;justify-content:center;background:#15251f38;padding-top:16vh}
-section,.menu{background:white;box-shadow:0 12px 48px #20382a1c,0 2px 8px #19241c0f;border:1px solid var(--line);border-radius:12px}
-section{width:480px;padding:18px;max-height:66vh;overflow:auto}
+/* PDF.js also uses section elements for transparent link targets. */
+section:where([role=dialog]),.menu{background:white;box-shadow:0 12px 48px #20382a1c,0 2px 8px #19241c0f;border:1px solid var(--line);border-radius:12px}
+section:where([role=dialog]){width:480px;padding:18px;max-height:66vh;overflow:auto}
 .project-create-overlay{align-items:center;padding:24px;background:color-mix(in srgb,var(--bg) 58%,transparent)}
 .project-create-dialog{width:min(460px,calc(100vw - 40px));padding:0;overflow:hidden;background:var(--bg);border-color:var(--line);box-shadow:0 20px 70px #10251d2b;animation:soft-pop .16s var(--ease-emphasized)}
 .project-create-head{display:flex;align-items:flex-start;justify-content:space-between;padding:20px 20px 16px;background:linear-gradient(135deg,color-mix(in srgb,var(--chip) 76%,var(--bg)),var(--bg));border-bottom:1px solid var(--line)}
@@ -115,7 +116,7 @@ form input:focus{border-color:#468364}
 .workspace-picker button{width:auto!important;height:34px!important;padding:0 10px!important;border:1px solid var(--line)!important;background:var(--surface)!important;color:var(--fg)!important}
 .workspace-picker small{min-width:0;max-width:270px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:0}
 .app form button{width:auto;height:auto}
-section p,.empty{color:#78837c;line-height:1.9;padding:6px}
+section:where([role=dialog]) p,.empty{color:#78837c;line-height:1.9;padding:6px}
 .empty{text-align:center;margin-top:18vh}
 .empty button{margin:auto}
 .toast{position:fixed;z-index:4000;bottom:32px;left:50%;transform:translateX(-50%);background:#1f372d;color:white;padding:12px 21px;border-radius:10px}
