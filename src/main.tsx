@@ -252,7 +252,7 @@ function App({initial}:{initial:Note[]}){
     if(next===from){setRenameProject(null);return}
     if(allFolders.includes(next)){notify('该项目已存在');return}
     const affected=live.current.filter(n=>n.folder===from)
-    affected.forEach(n=>storeNote({...n,folder:next,updated:Date.now()}))
+    affected.forEach(n=>storeNote({...n,folder:next,base:n.base?.scope==='project'?{...n.base,scopeFolder:next}:n.base,updated:Date.now()}))
     setSidebarOrder(old=>{
       const notes={...old.notes,[next]:old.notes[from]||[]}
       delete notes[from]
@@ -374,7 +374,7 @@ function App({initial}:{initial:Note[]}){
     }else destinationIds.push(noteId)
     const notes={...sidebarOrder.notes,[sourceFolder]:sourceIds,[destinationFolder]:destinationIds}
     updateSidebarOrder({...sidebarOrder,notes})
-    if(sourceFolder!==destinationFolder)storeNote({...note,folder:destinationFolder,updated:Date.now()})
+    if(sourceFolder!==destinationFolder)storeNote({...note,folder:destinationFolder,base:note.base?.scope==='project'?{...note.base,scopeFolder:destinationFolder}:note.base,updated:Date.now()})
   }
   const [expanded,setExpanded]=useState([current?.folder])
   const [selectedFolder,setSelectedFolder]=useState(()=>current?.folder||folders[0]||'')
