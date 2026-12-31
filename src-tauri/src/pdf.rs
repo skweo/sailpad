@@ -90,6 +90,21 @@ pub async fn get_pdf(path: String, hash: String) -> Result<Response, String> {
     load(&project_directory(&json!({"path":path}))?, &hash).map(Response::new)
 }
 
+#[tauri::command]
+pub async fn remove_pdf(path: String, hash: String) -> Result<bool, String> {
+    let root = project_directory(&json!({"path":path}))?;
+    let directory = root.join("Sailpad-PDF");
+    if !directory.exists() {
+        return Ok(false);
+    }
+    let file = pdf_path(&root, &hash, false)?;
+    match fs::remove_file(file) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err("PDF 文件未能移除，请检查项目文件夹权限".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -34,6 +34,13 @@
 .backup-location small{grid-column:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
 .backup-location button{grid-column:2;grid-row:1 / span 2;align-self:center;border:1px solid var(--line);padding:7px 10px;font-size:13px}
 .backup-location button svg{width:16px;height:16px}
+.settings-trash-item{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px;margin:6px 0;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.settings-trash-item>button{min-width:0;padding:7px 8px}
+.settings-trash-note{overflow:hidden}
+.settings-trash-note span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings-trash-note small{margin-left:auto;color:var(--hint);max-width:22%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings-trash-item svg{width:16px;height:16px}
+.settings-trash-delete{color:var(--danger,#c44949)!important}
 .prefs .place span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prefs .places [role=status]{margin-top:14px}
 .csv-import{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}

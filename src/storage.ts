@@ -1,4 +1,4 @@
-import {savePdf,loadPdf,validPdf,type Pdf} from './pdf'
+import {savePdf,loadPdf,removePdf,validPdf,type Pdf} from './pdf'
 import {parseDiagram,type Diagram} from './archify'
 import {remapLinks} from './knowledge'
 import { createStore, del, delMany, get, promisifyRequest, setMany, values } from 'idb-keyval'
@@ -19,6 +19,7 @@ export type Note = {
   favorite: boolean
   pinnedAt?:number
   trash: boolean
+  trashedAt?:number
   cover: boolean
   body: PartialBlock[]
   folded?:string[]
@@ -63,11 +64,17 @@ function samples() {
 }
 
 const db=createStore('note-one-v1','notes')
+export const TRASH_RETENTION_DAYS=30
+const trashRetentionMs=TRASH_RETENTION_DAYS*24*60*60*1000
 let workspaceSyncWarning=''
 export function takeWorkspaceWarning(){
   const warning=workspaceSyncWarning
   workspaceSyncWarning=''
   return warning
+}
+function desktopProjectPath(folder:string){
+  if(typeof window==='undefined'||!('__TAURI_INTERNALS__' in window))return undefined
+  return projectPaths()[folder]
 }
 function projectPaths(){
   try{return (JSON.parse(localStorage.getItem('note-one.sidebar.order')||'{}') as {projectPaths?:Record<string,string>}).projectPaths||{}}
@@ -107,11 +114,38 @@ export async function loadNotes(){
       workspaceSyncWarning=error instanceof Error?`项目工作区迁移未完成，未核对的笔记仍保留在本机。${error.message}`:'项目工作区迁移未完成，未核对的笔记仍保留在本机。'
     }
   }
-  const notes=[...merged.values()]
+  const loaded=[...merged.values()]
+  const now=Date.now()
+  const expired=loaded.filter(note=>note.trash&&now-(note.trashedAt??note.updated)>=trashRetentionMs)
+  const kept=loaded.filter(note=>!expired.some(item=>item.id===note.id))
+  const removed:Note[]=[]
+  for(const note of expired){
+    try{
+      await purgeNote(note,loaded.filter(item=>item.id!==note.id),false)
+      removed.push(note)
+    }
+    catch(error){
+      kept.push(note)
+      workspaceSyncWarning=workspaceSyncWarning||`回收站自动清理未完成。${error instanceof Error?error.message:'请稍后重试。'}`
+    }
+  }
+  for(const note of removed){
+    if(!note.pdf||kept.some(other=>other.pdf?.hash===note.pdf?.hash&&(!desktopProjectPath(note.folder)||other.folder===note.folder)))continue
+    try{await removePdf(note.pdf.hash,desktopProjectPath(note.folder))}
+    catch(error){workspaceSyncWarning=workspaceSyncWarning||`回收站中的 PDF 清理未完成。${error instanceof Error?error.message:'请稍后重试。'}`}
+  }
+  const notes=kept
   const diskIds=new Set(verifiedIds)
   await setMany(notes.filter(note=>!diskIds.has(note.id)).map(note=>[note.id,note] as [string,Note]),db)
   if(verifiedIds.length)await delMany(verifiedIds,db)
   return notes.sort((a,b)=>b.updated-a.updated)
+}
+export async function purgeNote(note:Note,others:Note[]=[],removePdfData=true){
+  const path=desktopProjectPath(note.folder)
+  if(removePdfData&&note.pdf&&!others.some(other=>other.id!==note.id&&other.pdf?.hash===note.pdf?.hash&&(!path||other.folder===note.folder)))
+    await removePdf(note.pdf.hash,path)
+  if(path)await removeWorkspaceNote(path,note.id)
+  await del(note.id,db)
 }
 export async function readNote(id:string){
   const localNote=await get<Note>(id,db)

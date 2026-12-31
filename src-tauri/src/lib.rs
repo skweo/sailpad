@@ -474,7 +474,13 @@ pub fn run() {
     start_mcp_http_bridge(bridge_state.clone());
     tauri::Builder::default()
         .manage(bridge_state)
-        .invoke_handler(tauri::generate_handler![local_action, mcp_bridge, pdf::put_pdf, pdf::get_pdf])
+        .invoke_handler(tauri::generate_handler![
+            local_action,
+            mcp_bridge,
+            pdf::put_pdf,
+            pdf::get_pdf,
+            pdf::remove_pdf
+        ])
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

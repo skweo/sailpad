@@ -41,7 +41,7 @@ const pages=[
   {title:'侧边栏',icon:PanelLeft,description:'设置笔记列表的显示方式',keywords:'紧凑 间距 列表 密度'},
   {title:'本地文件夹',icon:FolderOpen,description:'在系统文件管理器中打开常用目录',keywords:'路径 固定 本地 磁盘'},
   {title:'备份与导入',icon:Database,description:'保存笔记副本，或从文件中导入内容',keywords:'导出 JSON CSV 表格 恢复'},
-  {title:'回收站',icon:Trash2,description:'查看并恢复移入回收站的页面',keywords:'删除 恢复 已删除'},
+  {title:'回收站',icon:Trash2,description:'恢复或永久删除移入回收站的页面',keywords:'删除 恢复 永久删除 已删除 30天'},
   {title:'快捷键',icon:Keyboard,description:'写作和导航时可以使用这些快捷键',keywords:'键盘 搜索 新建 撤销'}
 ]
 type Props={initial:string,close:()=>void,settings:ReturnType<typeof usePreferences>,folders:ReactNode,trash:ReactNode,transfer:ReactNode}
@@ -91,7 +91,7 @@ export function PreferencesDialog({initial,settings,close,folders,trash,transfer
       {page?.title==='侧边栏'&&<><h2>笔记列表</h2>{row('sidebar','列表间距','紧凑模式可以同时显示更多笔记')}</>}
       {page?.title==='本地文件夹'&&<><h2>目录与快捷方式</h2>{folders}</>}
       {page?.title==='备份与导入'&&<><h2>本机数据</h2>{transfer}</>}
-      {page?.title==='回收站'&&<><h2>已删除的页面</h2>{trash}</>}
+      {page?.title==='回收站'&&<><h2>已删除的页面</h2><p>回收站中的页面默认保留 30 天，之后会自动清除。</p>{trash}</>}
       {page?.title==='快捷键'&&<><h2>常用操作</h2>{[['搜索笔记','Ctrl + K'],['新建笔记','Ctrl + Alt + N'],['打开或收起右栏','Ctrl + Alt + S'],['在右侧打开','Alt + 点击侧栏页面'],['打开设置','Ctrl + ,'],['撤销编辑','Ctrl + Z'],['插入区块','/'],['关闭设置','Esc']].map(([name,key])=>
         <div key={key} className="pref-row">{name}<kbd>{key}</kbd></div>)}</>}
     </div></div>

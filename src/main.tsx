@@ -30,7 +30,7 @@ import { zh } from '@blocknote/core/locales'
 import type { BlockNoteEditor } from '@blocknote/core'
 import '@blocknote/mantine/style.css'
 import { ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Clock3, Download, Ellipsis, FolderClosed, FolderInput, Image as Picture, PanelLeft, Plus, Redo2, Search, Star, Trash2, Undo2, Upload, X } from 'lucide-react'
-import { createNote, download, loadNotes, parseBackup, readNote, save, saveBatch, takeWorkspaceWarning, type Note } from './storage'
+import { createNote, download, loadNotes, parseBackup, purgeNote, readNote, save, saveBatch, takeWorkspaceWarning, type Note } from './storage'
 import { Landscape } from './Landscape'
 import './style.css'
 import './motion.css'
@@ -789,11 +789,33 @@ function App({initial}:{initial:Note[]}){
   function trash(noteId:string){
     const note=live.current.find(n=>n.id===noteId&&!n.trash)
     if(!note)return
-    storeNote({...note,trash:true,updated:Date.now()})
+    storeNote({...note,trash:true,trashedAt:Date.now(),updated:Date.now()})
     if(noteId===id&&!split&&panes.tabs('left').length<=1)select(active.find(n=>n.id!==noteId))
     setMenu(false)
     setContextMenu(null)
     notify('已移入回收站，可随时恢复')
+  }
+  function restoreNote(note:Note){
+    const restored={...note,trash:false,trashedAt:undefined,updated:Date.now()}
+    storeNote(restored)
+    select(restored)
+  }
+  async function permanentlyDelete(noteId:string){
+    const note=live.current.find(item=>item.id===noteId&&item.trash)
+    if(!note)return
+    if(!window.confirm(`永久删除“${titleOf(note)}”？此操作无法撤销。`))return
+    try{
+      await purgeNote(note,live.current.filter(item=>item.id!==note.id))
+      const next=live.current.filter(item=>item.id!==note.id)
+      live.current=next
+      setNotes(next)
+      scheduleMCPState()
+      scheduleAutoBackup()
+      setContextMenu(null)
+      notify('已永久删除')
+    }catch(error){
+      notify(error instanceof Error?error.message:'永久删除失败，请稍后重试')
+    }
   }
   function move(folder:string){
     patch({folder})
@@ -1158,9 +1180,11 @@ function App({initial}:{initial:Note[]}){
     {modal==='设置'||modal==='快捷键'||modal==='本地文件夹'||modal==='备份与导入'||modal==='回收站'?
       <PreferencesDialog initial={modal} settings={settings} close={()=>show(null)}
         folders={<Folders notes={notes}/>} trash={<>
-          {notes.filter(note=>note.trash).map(note=><button className="settings-trash-item" key={note.id} onClick={()=>{storeNote({...note,trash:false});select(note)}}>
-            {pageIcon(note)}<span>{titleOf(note)}</span><small>{note.folder}</small><ArchiveRestore/>恢复
-          </button>)}
+          {notes.filter(note=>note.trash).map(note=><div className="settings-trash-item" key={note.id}>
+            <button className="settings-trash-note" onClick={()=>restoreNote(note)}>{pageIcon(note)}<span>{titleOf(note)}</span><small>{note.folder}</small></button>
+            <button className="settings-trash-restore" title="恢复笔记" onClick={()=>restoreNote(note)}><ArchiveRestore/>恢复</button>
+            <button className="settings-trash-delete" title="永久删除" onClick={()=>void permanentlyDelete(note.id)}><Trash2/>删除</button>
+          </div>)}
           {!notes.some(note=>note.trash)&&<p>回收站是空的</p>}
         </>} transfer={<>
           <p>{desktop?'已设置工作区的项目笔记保存在对应文件夹中。JSON 备份包含全部笔记和回收站内容。':'笔记保存在当前浏览器。清理网站数据或更换电脑前，请先导出备份。备份包含全部笔记和回收站内容。'}</p>
@@ -1207,8 +1231,8 @@ function App({initial}:{initial:Note[]}){
             <button onClick={()=>{setContextMenu({kind:'project',folder:selectedFolder,x:window.innerWidth/2-100,y:window.innerHeight/2});show(null)}}><FolderCog/>打开项目操作菜单</button>
           </>}
           {results.map(n=><button key={n.id} onClick={()=>{
-            if(n.trash)storeNote({...n,trash:false})
-            select(n)
+            if(n.trash)restoreNote(n)
+            else select(n)
           }}>{pageIcon(n)}<span>{titleOf(n)}</span><small>{n.folder}</small>{n.trash&&<><ArchiveRestore/>恢复</>}</button>)}
           {!results.length&&!folderDialog&&<p>点击笔记右上角的星标即可收藏</p>}
       </section>

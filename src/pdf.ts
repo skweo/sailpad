@@ -1,4 +1,4 @@
-import {createStore,get,set} from 'idb-keyval'
+import {createStore,del,get,set} from 'idb-keyval'
 import {validBoxes} from './knowledge'
 import {invoke} from '@tauri-apps/api/core'
 
@@ -24,6 +24,13 @@ export async function loadPdf(hash:string,path?:string){
   const data=await get<ArrayBuffer>(hash,db)
   if(!data)throw Error('PDF 文件缺失，请重新导入原文件')
   return data
+}
+export async function removePdf(hash:string,path?:string){
+  if(path&&typeof window!=='undefined'&&'__TAURI_INTERNALS__' in window){
+    await invoke('remove_pdf',{path,hash})
+    return
+  }
+  await del(hash,db)
 }
 export async function exportPdf(pdf:Pdf,path?:string){
   const url=URL.createObjectURL(new Blob([await loadPdf(pdf.hash,path)],{type:'application/pdf'}))
