@@ -5,8 +5,8 @@ export const icons={表格:Table2,看板:Columns3,列表:List,画廊:LayoutGrid,
 const descriptions={
   表格:'按行编辑页面和属性',看板:'按分组横向排列卡片',列表:'紧凑浏览页面和属性',画廊:'用卡片预览正文',日历:'按修改日期查看页面',时间轴:'按修改时间从近到远排列',图表:'对比分组数量',动态:'查看近期更新和摘要',地图:'根据标签中的纬度、经度定位',管理面板:'查看数量、收藏和最近更新'
 }
-type Props={initial:View,adding:boolean,folders:string[],close:()=>void,commit:(v:View,asNew:boolean)=>void,remove?:()=>void}
-export function ViewPanel({initial,adding,folders,close,commit,remove}:Props){
+type Props={initial:View,adding:boolean,folders:string[],lockedFolder?:string,close:()=>void,commit:(v:View,asNew:boolean)=>void,remove?:()=>void}
+export function ViewPanel({initial,adding,folders,lockedFolder,close,commit,remove}:Props){
   const [draft,set]=useState(initial)
   const [confirm,ask]=useState(false)
   const mode=draft.mode==='卡片'?'画廊':draft.mode
@@ -37,8 +37,8 @@ export function ViewPanel({initial,adding,folders,close,commit,remove}:Props){
       <div className="view-options">
         <label><span><Database/> 数据来源</span><select value={draft.source} onChange={e=>patch({source:e.target.value as View['source']})}>
           {['全部内容','仅页面','仅附件'].map(x=><option key={x}>{x}</option>)}</select></label>
-        <label>所在项目<select value={draft.folder} onChange={e=>patch({folder:e.target.value})}><option value="">全部项目</option>
-          {folders.map(x=><option key={x}>{x}</option>)}</select></label>
+        {lockedFolder?<small className="scope-hint">项目范围已锁定为「{lockedFolder}」</small>:<label>所在项目<select value={draft.folder} onChange={e=>patch({folder:e.target.value})}><option value="">全部项目</option>
+          {folders.map(x=><option key={x}>{x}</option>)}</select></label>}
       </div>
       {!adding&&<div className="panel-actions">
         <button onClick={()=>commit({...draft,id:crypto.randomUUID(),name:(draft.name||mode)+' 副本'},true)}><Copy/>复制视图</button>

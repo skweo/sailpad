@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {ArrowUpRight,Link2,X} from 'lucide-react'
 import type {Note} from '../storage'
-import {indexEntries,project,titleOf,viewsOf} from './model'
+import {indexEntries,project,scopedEntries,titleOf,viewsOf} from './model'
 
 type Props={owner:Note,source:Note,notes:Note[],open:(n:Note)=>void,update:(n:Note)=>void,close:()=>void}
 export function Relations({owner,source,notes,open,update,close}:Props){
@@ -11,7 +11,7 @@ export function Relations({owner,source,notes,open,update,close}:Props){
   const target=bases.find(n=>n.id===id)
   const views=target?.base?viewsOf(target.base):[]
   const view=views.find(v=>v.id===target?.base?.active)??views[0]
-  const rows=view?[...project(indexEntries(notes),view).groups.values()].flat().filter(r=>!r.attachment&&r.id!==source.id):[]
+  const rows=view?[...project(scopedEntries(indexEntries(notes),target!.base!),view).groups.values()].flat().filter(r=>!r.attachment&&r.id!==source.id):[]
   const links=owner.relations||[]
   function toggle(note:Note){
     const same=(r:typeof links[number])=>r.source===source.id&&r.base===id&&r.target===note.id

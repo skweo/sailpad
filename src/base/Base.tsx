@@ -2,12 +2,12 @@ import {Relations} from './Relations'
 import {relationIndex,titleOf} from './model'
 import {useState,useMemo} from 'react'
 import {pageIcon} from '../Navigation'
-import {Settings2,ArrowUpRight,X,Pencil,ArrowUpDown,Layers,Filter,List,Search,Plus,Star,Paperclip,Check} from 'lucide-react'
+import {Settings2,ArrowUpRight,X,Pencil,ArrowUpDown,Layers,Filter,List,Search,Plus,Star,Paperclip,Check,FolderOpen} from 'lucide-react'
 import {icons,ViewPanel} from './ViewPanel'
 import {MoreViews,summary} from './MoreViews'
 import {extractText} from '../storage'
 import type {Note} from '../storage'
-import {columns,defaults,viewsOf,makeView,saveViews,type View,indexEntries,project,value,type BaseConfig,type Entry,type Column} from './model'
+import {columns,defaults,viewsOf,makeView,saveViews,type View,indexEntries,project,value,scopedEntries,type BaseConfig,type Entry,type Column} from './model'
 
 type Props={owner:Note,notes:Note[],config:BaseConfig,save:(c:BaseConfig)=>void,update:(n:Note)=>void,open:(n:Note)=>void,create:(folder?:string,board?:boolean,base?:boolean,favorite?:boolean)=>void}
 export function Base({owner,notes,config,save,update,open,create}:Props){
@@ -22,12 +22,15 @@ export function Base({owner,notes,config,save,update,open,create}:Props){
   const views=viewsOf(config)
   const c=views.find(v=>v.id===config.active)??views[0]
   const folders=[...new Set(notes.map(n=>n.folder))]
+  const scoped=config.scope==='project'&&!!config.scopeFolder
+  const scopeFolder=config.scopeFolder||owner.folder
+  const createFolder=c.folder||(scoped?scopeFolder:owner.folder)
   const opened=notes.find(n=>n.id===preview)
   function commit(view:View,asNew=false){
-    save(saveViews(asNew?[...views,view]:views.map(v=>v.id===view.id?view:v),view.id))
+    save({...saveViews(asNew?[...views,view]:views.map(v=>v.id===view.id?view:v),view.id),scope:config.scope,scopeFolder:config.scopeFolder})
   }
   const setConfig=(p:Partial<View>)=>commit({...c,...p})
-  const rows=useMemo(()=>indexEntries(notes),[notes])
+  const rows=useMemo(()=>scopedEntries(indexEntries(notes),config),[notes,config.scope,config.scopeFolder])
   const group=c.group!=='无'?c.group:c.mode==='看板'?'笔记本':c.mode==='图表'?'类型':'无'
   const {groups:matches,count}=project(rows,{...c,group})
   let groups=matches
@@ -36,6 +39,11 @@ export function Base({owner,notes,config,save,update,open,create}:Props){
   if(cards&&group==='收藏'&&!c.favorite)for(const name of ['已收藏','未收藏'])if(!groups.has(name))groups.set(name,[])
   function clear(){
     setConfig({search:'',folder:'',favorite:false,kind:'',source:'全部内容'})
+    set('')
+  }
+  function setScope(scope:BaseConfig['scope'],folder=scopeFolder){
+    const nextViews=scope==='project'?views.map(view=>({...view,folder:''})):views
+    save({...saveViews(nextViews,c.id),scope,scopeFolder:scope==='project'?folder:''})
     set('')
   }
   function close(){
@@ -108,36 +116,45 @@ export function Base({owner,notes,config,save,update,open,create}:Props){
         return <button key={v.id} role="tab" aria-selected={c.id===v.id} onClick={()=>{
           close()
           if(c.id===v.id)set('视图设置')
-          else save(saveViews(views,v.id))
+          else save({...saveViews(views,v.id),scope:config.scope,scopeFolder:config.scopeFolder})
         }}><Icon/><span>{v.name}</span></button>
       })}
       <button title="新建视图" onClick={()=>set('新建视图')}><Plus/></button>
     </div>
     <div className="tools">
-      <span>{count} 个结果</span>
+      <span>{count} 个结果 · {scoped?'项目：'+scopeFolder:'所有项目'}</span>
       <div className="spacer"/>
       {['表格','画廊','卡片','列表','看板','日历'].includes(c.mode)&&tool('排序',<ArrowUpDown/>,c.reverse||c.sort!=='名称')}
       {(grouped||c.mode==='图表')&&tool('分组',<Layers/>,group!=='无')}
       {tool('筛选',<Filter/>,!!c.kind||!!c.folder||c.favorite)}
+      {tool('范围',<FolderOpen/>,scoped)}
       {grouped&&tool('属性',<List/>)}{tool('搜索',<Search/>,!!c.search)}
       {tool('视图设置',<Settings2/>)}{tool('新建',<Plus/>)}
     </div>
-    {panel==='视图设置'||panel==='新建视图'?<ViewPanel key={panel} adding={panel==='新建视图'} folders={folders}
+    {panel==='视图设置'||panel==='新建视图'?<ViewPanel key={panel} adding={panel==='新建视图'} folders={folders} lockedFolder={scoped?scopeFolder:undefined}
       initial={panel==='视图设置'?c:{...makeView(),name:'',folder:c.folder,source:c.source}}
       close={close} commit={(v,asNew)=>{commit(v,asNew);close()}}
-      remove={views.length>1?()=>{save(saveViews(views.filter(v=>v.id!==c.id),''));close()}:undefined}/>:
+      remove={views.length>1?()=>{save({...saveViews(views.filter(v=>v.id!==c.id),''),scope:config.scope,scopeFolder:config.scopeFolder});close()}:undefined}/>:
     panel&&<div className="settings">
       {panel==='排序'&&<>{options('排序依据','sort',['名称',...columns])}<button onClick={()=>setConfig({reverse:!c.reverse})}>{c.reverse?'降序':'升序'}<ArrowUpDown/></button></>}
       {panel==='分组'&&options('分组依据','group',cards||c.mode==='图表'?['类型','笔记本','收藏']:['无','类型','笔记本','收藏'])}
+      {panel==='范围'&&<>
+        <label>数据范围<select value={scoped?'project':'workspace'} onChange={e=>setScope(e.target.value as BaseConfig['scope'])}>
+          <option value="project">当前项目 · {scopeFolder}</option><option value="workspace">所有项目</option>
+        </select></label>
+        {scoped&&<label>当前项目<select value={scopeFolder} onChange={e=>setScope('project',e.target.value)}>
+          {folders.map(x=><option key={x}>{x}</option>)}
+        </select></label>}
+      </>}
       {panel==='筛选'&&<>
         {options('文件类型','kind',['笔记','画布','架构图','网页','PDF','Base','图片','附件'],'全部类型')}
-        {options('所在项目','folder',folders,'全部项目')}
+        {scoped?<small className="scope-hint">项目范围已锁定为「{scopeFolder}」</small>:options('所在项目','folder',folders,'全部项目')}
         <label><input type="checkbox" checked={c.favorite} onChange={e=>setConfig({favorite:e.target.checked})}/>仅收藏</label>
       </>}
       {panel==='属性'&&<label><input type="checkbox" checked={c.relationsVisible!==false} onChange={e=>setConfig({relationsVisible:e.target.checked})}/>关联数据库</label>}
       {panel==='属性'&&columns.map(k=><label key={k}><input type="checkbox" checked={c.visible.includes(k)} onChange={e=>setConfig({visible:e.target.checked?[...c.visible,k]:c.visible.filter(x=>x!==k)})}/>{k==='笔记本'?'项目':k}</label>)}
       {panel==='搜索'&&<input type="search" autoFocus aria-label="搜索当前视图" placeholder="名称、类型、标签或项目" value={c.search} onChange={e=>setConfig({search:e.target.value})}/>}
-      {panel==='新建'&&['笔记','画布','Base'].map(k=><button key={k} onClick={()=>create(c.folder||undefined,k==='画布',k==='Base',c.favorite)}><Plus/>{k}</button>)}
+      {panel==='新建'&&['笔记','画布','Base'].map(k=><button key={k} onClick={()=>create(createFolder,k==='画布',k==='Base',c.favorite)}><Plus/>{k}</button>)}
       <button className="reset" onClick={()=>{setConfig({...defaults,mode:c.mode,source:'全部内容'});set('')}}>重置视图</button>
     </div>}
     {c.search&&panel!=='搜索'&&<button onClick={()=>setConfig({search:''})}>清除搜索「{c.search}」 ×</button>}
@@ -148,7 +165,7 @@ export function Base({owner,notes,config,save,update,open,create}:Props){
       {items.map(tile)}
       {!limited&&!(group==='类型'&&['附件','图片','架构图','网页','PDF'].includes(title))&&<button onClick={()=>{
         const kind=group==='类型'?title:c.kind
-        create(group==='笔记本'?title:c.folder||undefined,kind==='画布',kind==='Base',group==='收藏'?title==='已收藏':c.favorite)
+        create(group==='笔记本'?title:createFolder,kind==='画布',kind==='Base',group==='收藏'?title==='已收藏':c.favorite)
       }}><Plus/>新建页面</button>}
     </div>)}
     {group==='笔记本'&&!c.folder&&(lane===undefined?<button onClick={()=>setLane('')}><Plus/>新建群组</button>:

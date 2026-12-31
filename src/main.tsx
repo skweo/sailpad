@@ -13,7 +13,7 @@ import { Maximize2,Minimize2,PanelRight,ArrowLeftToLine,ArrowRightToLine,ListTre
 import {PreferencesDialog,usePreferences} from './Preferences'
 import {ImportCSV} from './ImportCSV'
 import {Base} from './base/Base'
-import {defaults,kindOf,titleOf} from './base/model'
+import {baseForProject,kindOf,titleOf} from './base/model'
 import {Folders} from './Folders'
 import {useMath} from './math/Math'
 import {formula,tokens} from './math/latex'
@@ -687,7 +687,7 @@ function App({initial}:{initial:Note[]}){
   function add(folder=selectedFolder||current?.folder||folders[0]||'我的项目',board=false,base=false,favorite=false,side:Side=focused){
     const n=createNote(folder)
     n.favorite=favorite
-    if(base)n.base={...defaults}
+    if(base)n.base=baseForProject(folder)
     if(board)n.board={nodes:[],edges:[]}
     storeNote(n)
     selectProject(folder)

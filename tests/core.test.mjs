@@ -5,7 +5,7 @@ import {once} from 'node:events'
 import {mkdir, mkdtemp, readFile, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {defaults,indexEntries,project,viewsOf,validBase,makeView,saveViews} from '../src/base/model.ts'
+import {defaults,baseForProject,indexEntries,scopedEntries,project,viewsOf,validBase,makeView,saveViews} from '../src/base/model.ts'
 import {tokens,formula,selectionFormula} from '../src/math/latex.ts'
 import {defaultBackupDirectory,localAPI} from '../server/local.cjs'
 import {parseCSV,decodeCSV,csvBody} from '../src/csv.ts'
@@ -27,6 +27,19 @@ test('Base indexes nested media, groups and filters, excluding trash',()=>{
   const {groups}=project(rows,{...defaults,search:'力学',group:'类型'})
   assert.equal(groups.get('图片')[0].note,note)
   assert.equal(project(rows,{...defaults,kind:'笔记',favorite:true}).count,0)
+})
+
+test('project databases default to their project scope and legacy bases remain valid',()=>{
+  const notes=[
+    {id:'a',title:'项目 A',folder:'项目 A',body:[]},
+    {id:'b',title:'项目 B',folder:'项目 B',body:[]}
+  ]
+  const base=baseForProject('项目 A')
+  assert.ok(validBase(base))
+  assert.deepEqual(scopedEntries(indexEntries(notes),base).map(row=>row.note.id),['a'])
+  assert.equal(scopedEntries(indexEntries(notes),defaults).length,2)
+  assert.ok(validBase(defaults))
+  assert.equal(validBase({...base,scope:'project',scopeFolder:''}),false)
 })
 
 test('LaTeX parses inline, display and escaped delimiters and keeps invalid source',()=>{

@@ -1,7 +1,8 @@
 import type { Note } from '../storage'
 export const columns=['类型','笔记本','修改时间','收藏','标签'] as const
 export type Column=typeof columns[number]
-export type BaseConfig=Options & {views?:View[],active?:string}
+export type BaseScope='project'|'workspace'
+export type BaseConfig=Options & {views?:View[],active?:string,scope?:BaseScope,scopeFolder?:string}
 type Options={
   mode:Layout|'卡片'
   sort:'名称'|Column
@@ -14,6 +15,9 @@ type Options={
   visible:Column[]
 }
 export const defaults:BaseConfig={mode:'表格',sort:'名称',reverse:false,group:'无',kind:'',folder:'',favorite:false,search:'',visible:[...columns]}
+export function baseForProject(folder:string):BaseConfig{
+  return {...defaults,scope:'project',scopeFolder:folder}
+}
 export const layouts=['表格','看板','列表','画廊','日历','时间轴','图表','动态','地图','管理面板'] as const
 export type Layout=typeof layouts[number]
 export type View=Options & {
@@ -50,6 +54,9 @@ function validOptions(v:BaseConfig){
 }
 export function validBase(c:BaseConfig){
   if(!validOptions(c))return false
+  if(c.scope!==undefined&&c.scope!=='project'&&c.scope!=='workspace')return false
+  if(c.scopeFolder!==undefined&&typeof c.scopeFolder!=='string')return false
+  if(c.scope==='project'&&!c.scopeFolder?.trim())return false
   const list=c.views
   if(list===undefined)return c.active===undefined
   return Array.isArray(list)&&list.length>0&&list.every(v=>validOptions(v)&&typeof v.id==='string'&&!!v.id&&
@@ -81,6 +88,10 @@ export function indexEntries(notes:Note[]){
     visit(note.body)
   }
   return result
+}
+export function scopedEntries(rows:Entry[],config:Pick<BaseConfig,'scope'|'scopeFolder'>){
+  if(config.scope!=='project'||!config.scopeFolder)return rows
+  return rows.filter(row=>row.note.folder===config.scopeFolder)
 }
 export function value(r:Entry,key:Column|'名称'){
   switch(key){
