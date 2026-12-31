@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {SlidersHorizontal,FolderOpen,Database,Keyboard,Search,X,PanelLeft,Trash2} from 'lucide-react'
+import {TRASH_RETENTION_DAYS} from './storage'
 
 const options={
   theme:['跟随系统','浅色','深色'],
@@ -91,7 +92,7 @@ export function PreferencesDialog({initial,settings,close,folders,trash,transfer
       {page?.title==='侧边栏'&&<><h2>笔记列表</h2>{row('sidebar','列表间距','紧凑模式可以同时显示更多笔记')}</>}
       {page?.title==='本地文件夹'&&<><h2>目录与快捷方式</h2>{folders}</>}
       {page?.title==='备份与导入'&&<><h2>本机数据</h2>{transfer}</>}
-      {page?.title==='回收站'&&<><h2>已删除的页面</h2><p>回收站中的页面默认保留 30 天，之后会自动清除。</p>{trash}</>}
+      {page?.title==='回收站'&&<><h2>已删除的页面</h2><p>回收站中的页面默认保留 {TRASH_RETENTION_DAYS} 天，应用启动时会自动清除到期页面。</p>{trash}</>}
       {page?.title==='快捷键'&&<><h2>常用操作</h2>{[['搜索笔记','Ctrl + K'],['新建笔记','Ctrl + Alt + N'],['打开或收起右栏','Ctrl + Alt + S'],['在右侧打开','Alt + 点击侧栏页面'],['打开设置','Ctrl + ,'],['撤销编辑','Ctrl + Z'],['插入区块','/'],['关闭设置','Esc']].map(([name,key])=>
         <div key={key} className="pref-row">{name}<kbd>{key}</kbd></div>)}</>}
     </div></div>

@@ -117,22 +117,18 @@ export async function loadNotes(){
   const loaded=[...merged.values()]
   const now=Date.now()
   const expired=loaded.filter(note=>note.trash&&now-(note.trashedAt??note.updated)>=trashRetentionMs)
-  const kept=loaded.filter(note=>!expired.some(item=>item.id===note.id))
-  const removed:Note[]=[]
+  const expiredIds=new Set(expired.map(note=>note.id))
+  const kept=loaded.filter(note=>!expiredIds.has(note.id))
   for(const note of expired){
     try{
-      await purgeNote(note,loaded.filter(item=>item.id!==note.id),false)
-      removed.push(note)
+      // Remove attached PDF before deleting the note. If file removal fails,
+      // keeping the note gives the next app launch another chance to retry.
+      await purgeNote(note,kept,true)
     }
     catch(error){
       kept.push(note)
       workspaceSyncWarning=workspaceSyncWarning||`回收站自动清理未完成。${error instanceof Error?error.message:'请稍后重试。'}`
     }
-  }
-  for(const note of removed){
-    if(!note.pdf||kept.some(other=>other.pdf?.hash===note.pdf?.hash&&(!desktopProjectPath(note.folder)||other.folder===note.folder)))continue
-    try{await removePdf(note.pdf.hash,desktopProjectPath(note.folder))}
-    catch(error){workspaceSyncWarning=workspaceSyncWarning||`回收站中的 PDF 清理未完成。${error instanceof Error?error.message:'请稍后重试。'}`}
   }
   const notes=kept
   const diskIds=new Set(verifiedIds)
