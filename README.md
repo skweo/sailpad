@@ -9,7 +9,7 @@
 - 区块笔记、标题折叠、分割线、Emoji、标签页和全局搜索
 - 双栏编辑，按 `Ctrl + Alt + S` 切换右栏，按住 `Alt` 点击侧栏页面在右侧打开。支持跨栏拖动标签、目录与反向链接
 - 行内公式、段落公式和 LaTeX 渲染
-- C/C++、Python、MATLAB、HTML、Bash、Go、CSS、JSON、Markdown、R、Rust、PHP、PowerShell 等代码高亮
+- 代码高亮支持 C/C++、Python、MATLAB、JavaScript/TypeScript、Java、C#、Kotlin、Swift、Dart、Go、Rust、Ruby、Lua、PHP、PowerShell、SQL、GraphQL、HTML/Vue/Svelte、CSS、JSON、YAML/TOML、Dockerfile、Verilog/VHDL 等常用语言
 - PDF 目录、全文查找、缩放、阅读位置记忆、高亮、可折叠引用与原文回跳
 - 标签栏「＋」→「打开 HTML」，或拖入本地文件。支持 UTF-8 单文件静态网页（≤16 MB）、目录、正文搜索和原文件导出。普通网页禁用脚本和外部资源。
 - 自动识别 [Archify](https://github.com/tt-a1i/archify) 架构图，支持搜索节点。主图与子图请一起导入同一项目。
@@ -19,7 +19,7 @@
 - 电路元件支持旋转、标注、改色、LED 发光和开关通断互动
 - Base 表格、看板、列表、画廊、日历、时间轴、图表和关联记录
 - JSON 备份、CSV 导入、本地文件夹跳转和自动备份
-- 本地 MCP Server，可让 Codex 搜索和修改笔记
+- 本地 MCP 支持搜索、编辑笔记、导入 Markdown 和读写原生表格
 
 桌面版项目笔记保存为项目文件夹根目录下的 Markdown 文件。文件内包含隐藏的 Sailpad 元数据，用来还原区块、画布和数据库内容。设置了工作区的笔记以该文件夹为主存储，未设置工作区的笔记保存在本机应用数据中。首次迁移会先写入并核对 Markdown 文件，再清理对应的旧应用数据副本。
 
@@ -97,11 +97,25 @@ default_tools_approval_mode = "prompt"
 
 支持的工具包括：
 
-`search_notes`、`read_note`、`create_note`、`update_note`、`append_block`、`move_block`、`link_notes`、`list_backlinks`、`delete_note`、`restore_note`
+`search_notes`、`read_note`、`create_note`、`update_note`、`append_block`、`update_table`、`move_block`、`link_notes`、`list_backlinks`、`delete_note`、`restore_note`
 
 在「设置 → 备份与导入」查看 MCP 监听状态。桌面版使用本机端口 5186，开发版使用 5187。绑定失败后每 3 秒重试。
 
 写入工具返回 `saved: true` 表示应用已保存。仅排队或超时时请先回读核对，避免重复追加。
+
+### Markdown 和表格
+
+更新到 Sailpad 1.4.3 或以上版本，使用同一版本仓库里的 MCP 服务并重新连接。运行环境需要 Node.js 24 或更高版本。
+
+- `create_note`、`append_block`、`update_note` 支持 `type: "markdown"`。把整段 Markdown 放入 `content`，标题、表格与围栏代码会分别生成可编辑区块。**传正文给 `update_note` 会替换整篇正文。**
+- 单表使用 `type: "table"`，提供等宽的 `rows` 或一张 Markdown 表格的 `content`。默认首行为表头，设 `headerRows: 0` 可取消。每张表最多 3000 行、100 列、2 万格。
+- 单独更新顶层表格时，先用 `read_note` 读取笔记，再向 `update_table` 传入笔记 `id`、区块 `blockId`、笔记的 `updated` 值作为 `expectedUpdated`，以及新表格的 `rows` 或 `content`。要把只含一张表的 Markdown 代码块原地转成表格，改传 `convertMarkdown: true`，省略表格数据。
+
+用 `append_block` 追加表格的参数示例
+
+```json
+{"id":"笔记 ID","type":"table","rows":[["位号","阻值"],["R1","1 kΩ"],["R2","10 kΩ"]]}
+```
 
 ## 项目结构
 

@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Sailpad",
   "mainBinaryName": "Sailpad",
-  "version": "1.4.2",
+  "version": "1.4.6",
   "identifier": "com.skweo.noteone",
   "build": {
     "frontendDist": "../dist",
